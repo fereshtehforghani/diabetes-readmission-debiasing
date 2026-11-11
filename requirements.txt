@@ -1,0 +1,14 @@
+pandas>=2.2
+numpy>=1.26
+scikit-learn>=1.5
+statsmodels>=0.14
+matplotlib>=3.8
+seaborn>=0.13
+fairlearn>=0.12
+torch>=2.2
+lightgbm>=4.3
+jupyter
+ipykernel
+nbformat
+nbconvert
+ucimlrepo

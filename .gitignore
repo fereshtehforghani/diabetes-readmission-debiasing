@@ -1,0 +1,13 @@
+# OS / editor
+.DS_Store
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
+.vscode/
+
+# Not tracked: proposal PDFs, generated outputs, processed data
+*.pdf
+results/
+figures/
+data/processed/
+data/raw/*.zip
