@@ -7,6 +7,7 @@ seaborn>=0.13
 fairlearn>=0.12
 torch>=2.2
 lightgbm>=4.3
+xgboost>=2.0
 jupyter
 ipykernel
 nbformat

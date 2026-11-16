@@ -2,27 +2,25 @@
 
 EECS 6320 (Fairness and Biases) group project — Ngoc Dang Khoa Bui, Mohammad Amin Karami, Komeil Yahyazadeh, Fereshteh Forghani.
 
-We compare four debiasing methods (reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing) for 30-day readmission prediction among diabetic patients, measuring equalized-odds gaps across all five race groups in the data (Caucasian, African-American, Hispanic, Asian, Other). See the two proposal PDFs in this folder for the full plan.
+We compare four debiasing methods (reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing) for 30-day readmission prediction among diabetic patients on the UCI *Diabetes 130-US Hospitals* dataset. Stage 1 (this repository so far) covers the data audit, four baseline models and their bias analysis across race and age.
 
 ## Layout
 
 ```
 Project/
-├── data/raw/                 diabetic_data.csv + IDS_mapping.csv (UCI, downloaded by notebook 01)
-├── data/processed/           created by notebook 02: fixed patient-level splits, fitted preprocessing
+├── data/raw/                 diabetic_data.csv + IDS_mapping.csv (UCI)
 ├── notebooks/
-│   ├── 01_setup_and_data_audit.ipynb      Stage 1 — data audit (done)
-│   ├── 02_preprocessing_and_splits.ipynb  Stage 1 — exclusions, ICD-9 grouping, encoding, 70/10/20 split
-│   ├── 03_baselines.ipynb                 Stage 1 — LR + MLP baselines, shared evaluation code
-│   └── 04–07_<method>.ipynb               Stage 2 — one notebook per member
-├── results/audit/            CSV tables produced by notebook 01
-├── figures/                  PNG figures
+│   ├── 01_setup_and_data_audit.ipynb            data audit by race, age and sex
+│   └── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
+├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
+├── results/                  CSV tables written by the notebooks (not tracked)
+├── figures/                  PNG figures written by the notebooks (not tracked)
 └── requirements.txt
 ```
 
-## Setup
+`02_baselines_eo_gap_race_and_age.ipynb` is self-contained: it reads `data/raw/`, does the preprocessing and the patient-level split, trains the models, and writes its tables to `results/eo_gap_race_age/` and its figure to `figures/baselines_eo_gap_race_age.png`.
 
-Local (conda):
+## Setup
 
 ```bash
 conda create -n fairness python=3.11
@@ -31,26 +29,53 @@ pip install -r requirements.txt
 python -m ipykernel install --user --name fairness --display-name "Python 3 (fairness)"
 ```
 
-Colab: open a notebook and run the first cell; it installs the missing packages and downloads the data.
+macOS only: XGBoost needs an OpenMP runtime, and loading a second copy next to PyTorch's crashes the kernel. Link PyTorch's copy into the env instead of installing `libomp`:
 
-Run notebooks from the `notebooks/` folder (or the project root); the first cell finds the project root automatically.
+```bash
+ln -s "$CONDA_PREFIX/lib/python3.11/site-packages/torch/lib/libomp.dylib" "$CONDA_PREFIX/lib/libomp.dylib"
+```
 
-## Shared conventions (fixed in notebook 01, reused everywhere)
+Run a notebook from the `notebooks/` folder, or execute it from the command line:
+
+```bash
+cd notebooks
+jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=fairness 02_baselines_eo_gap_race_and_age.ipynb
+```
+
+The baseline notebook takes about one minute.
+
+## Conventions
 
 | Item | Value |
 |------|-------|
-| Target | `y = 1` if `readmitted == "<30"`, else 0 |
-| Primary sensitive attribute | `race` ∈ {Caucasian, AfricanAmerican, Hispanic, Asian, Other}; all five groups compared. Gaps reported as worst-case (max − min over groups) and pairwise vs Caucasian (reference) |
-| Secondary attributes | `age_group` (<60 / ≥60), `gender` |
-| Exclusions | `discharge_disposition_id` ∈ {11, 13, 14, 19, 20, 21} (death/hospice); 3 rows with unknown sex; 2,273 rows with missing race |
-| Dropped columns | `encounter_id`, `patient_nbr` (IDs), `weight`, `payer_code`, `medical_specialty` |
-| Split | 70 / 10 / 20 by `patient_nbr`, stratified by race so small groups appear in val/test |
-| Seeds | 0, 1, 2, 3, 4 — report mean ± std |
-| Race in model inputs | never (baseline = fairness through unawareness); race is passed to methods and to the evaluation function as a separate array |
+| Target | `y = 1` if `readmitted == "<30"`, else 0 (11 % positive) |
+| Sensitive attributes | race: Caucasian, AfricanAmerican, Hispanic, Asian, Other · age: `<30`, `30-59`, `>=60` |
+| Exclusions | `discharge_disposition_id` ∈ {11, 13, 14, 19, 20, 21} (death/hospice); 3 rows with unknown sex; 2,273 rows with missing race → 97,108 encounters, 68,166 patients |
+| Dropped columns | `encounter_id`, `patient_nbr`, `weight`, `payer_code`, `medical_specialty` |
+| Features | 133 after encoding; ICD-9 codes grouped into 9 categories; race is never a model input |
+| Split | 70 / 10 / 20 by `patient_nbr`, stratified by race, fixed (`SPLIT_SEED = 0`) |
+| Seeds | 0–4 for model training; results are mean ± std |
+| Operating point | a patient is flagged when the score is in the top 20 % (threshold from the validation set); a 0.5 threshold flags under 0.5 % of patients |
+| Bias metric | equal-opportunity (EO) gap = max − min TPR over the groups, with a permutation test of the group labels |
 
-## Stage 1 progress
+## Baseline results
 
-- [x] Environment, data download, shared constants
-- [x] Data audit (`results/audit/`, `figures/audit_*.png`)
-- [ ] Preprocessing and patient-level splits
-- [ ] Baselines (logistic regression, MLP) and shared evaluation code
+Test set: 19,545 encounters, 2,200 positives. Mean ± std over five seeds.
+
+| Model | AUROC | TPR | EO gap, race (5 groups) | EO gap, age (3 groups) |
+|---|---|---|---|---|
+| Logistic regression | 0.664 | 0.393 | 0.122 ± 0.000 | 0.343 ± 0.000 |
+| Random forest | 0.676 | 0.403 | 0.214 ± 0.012 | 0.397 ± 0.016 |
+| XGBoost | 0.676 | 0.401 | 0.175 ± 0.014 | 0.376 ± 0.027 |
+| MLP (2 × 64) | 0.674 | 0.411 | 0.175 ± 0.072 | 0.345 ± 0.011 |
+
+- **Age:** every model catches 69–77 % of the readmissions of patients under 30 but only 35–42 % of those aged 30 and over. The gap is far above chance (permutation p < 0.001).
+- **Race:** the gap is driven by the Hispanic, Asian and Other groups (35, 16 and 23 test positives) and is not distinguishable from chance (p = 0.43–0.82). Caucasian and African-American patients have nearly the same TPR (0.40 vs 0.37–0.42).
+
+## Progress
+
+- [x] Environment and data
+- [x] Data audit (`notebooks/01_setup_and_data_audit.ipynb`)
+- [x] Preprocessing, patient-level split, four baselines and bias analysis (`notebooks/02_baselines_eo_gap_race_and_age.ipynb`)
+- [x] One-page baseline report (`report/baseline_report.tex`)
+- [ ] Debiasing methods: reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing
