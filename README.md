@@ -11,7 +11,8 @@ Project/
 ├── data/raw/                 diabetic_data.csv + IDS_mapping.csv (UCI)
 ├── notebooks/
 │   ├── 01_setup_and_data_audit.ipynb            data audit by race, age and sex
-│   └── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
+│   ├── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
+│   └── 05_adversarial_debiasing.ipynb            adversarial debiasing: sweep and selection on validation (test section off)
 ├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
 ├── results/                  CSV tables written by the notebooks (not tracked)
@@ -21,6 +22,8 @@ Project/
 ```
 
 `02_baselines_eo_gap_race_and_age.ipynb` is self-contained: it reads `data/raw/`, does the preprocessing and the patient-level split, trains the models, and writes its tables to `results/eo_gap_race_age/` and its figure to `figures/baselines_eo_gap_race_age.png`.
+
+`05_adversarial_debiasing.ipynb` uses `src/common.py`, writes to `results/adversarial/` and `figures/adversarial_*.png`, and takes about six minutes on CPU. Its test section runs only when `RUN_TEST = True` is set in the setup cell.
 
 ## Setup
 
