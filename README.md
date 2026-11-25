@@ -12,7 +12,7 @@ Project/
 ├── notebooks/
 │   ├── 01_setup_and_data_audit.ipynb            data audit by race, age and sex
 │   ├── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
-│   └── 05_adversarial_debiasing.ipynb            adversarial debiasing: sweep and selection on validation (test section off)
+│   └── 05_adversarial_debiasing.ipynb            adversarial debiasing against the MLP: λ sweep, selection, test, ten-split robustness
 ├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
 ├── results/                  CSV tables written by the notebooks (not tracked)
@@ -23,7 +23,7 @@ Project/
 
 `02_baselines_eo_gap_race_and_age.ipynb` is self-contained: it reads `data/raw/`, does the preprocessing and the patient-level split, trains the models, and writes its tables to `results/eo_gap_race_age/` and its figure to `figures/baselines_eo_gap_race_age.png`.
 
-`05_adversarial_debiasing.ipynb` uses `src/common.py`, writes to `results/adversarial/` and `figures/adversarial_*.png`, and takes about six minutes on CPU. Its test section runs only when `RUN_TEST = True` is set in the setup cell.
+`05_adversarial_debiasing.ipynb` uses `src/common.py` and writes to `results/adversarial/` and `figures/adversarial_*.png`. It takes about 25 minutes on CPU (two PyTorch threads), most of it the λ sweep and the ten-split robustness check. Its test sections run only when `RUN_TEST = True` is set in the setup cell. Numbers differ slightly between CPUs (the notebook's section 1 shows one case), so a rerun on another machine can freeze a different configuration.
 
 ## Setup
 
@@ -33,6 +33,19 @@ conda activate fairness
 pip install -r requirements.txt
 python -m ipykernel install --user --name fairness --display-name "Python 3 (fairness)"
 ```
+
+Linux without conda: `uv` gives the same environment. Install the CPU build of PyTorch first, so the requirements install does not pull the CUDA libraries:
+
+```bash
+uv venv --python 3.11 .venv
+source .venv/bin/activate
+uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install -r requirements.txt
+python -c "import torch; print(torch.__version__)"   # must end in +cpu
+python -m ipykernel install --user --name fairness --display-name "Python 3 (fairness)"
+```
+
+On Linux, XGBoost 3 also installs `nvidia-nccl-cu12` (about 300 MB), which a CPU-only machine does not use. To skip it, install the requirements without the `xgboost` line, then run `uv pip install --no-deps xgboost`.
 
 macOS only: XGBoost needs an OpenMP runtime, and loading a second copy next to PyTorch's crashes the kernel. Link PyTorch's copy into the env instead of installing `libomp`:
 
@@ -100,4 +113,5 @@ Test set: 19,545 encounters, 2,200 positives. Mean ± std over five seeds.
 - [x] Data audit (`notebooks/01_setup_and_data_audit.ipynb`)
 - [x] Preprocessing, patient-level split, four baselines and bias analysis (`notebooks/02_baselines_eo_gap_race_and_age.ipynb`)
 - [x] One-page baseline report (`report/baseline_report.tex`)
-- [ ] Debiasing methods: reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing
+- [x] Adversarial debiasing (`notebooks/05_adversarial_debiasing.ipynb`)
+- [ ] Debiasing methods: reweighting, Just Train Twice, equalized-odds post-processing
