@@ -2,7 +2,7 @@
 
 EECS 6320 (Fairness and Biases) group project — Ngoc Dang Khoa Bui, Mohammad Amin Karami, Komeil Yahyazadeh, Fereshteh Forghani.
 
-We compare four debiasing methods (reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing) for 30-day readmission prediction among diabetic patients on the UCI *Diabetes 130-US Hospitals* dataset. Stage 1 (this repository so far) covers the data audit, four baseline models and their bias analysis across race and age.
+We compare four debiasing methods (reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing) for 30-day readmission prediction among diabetic patients on the UCI *Diabetes 130-US Hospitals* dataset. The repository so far covers the data audit, four baseline models and their bias analysis across race and age (stage 1), and the first debiasing method, adversarial debiasing (notebook 05).
 
 ## Layout
 
@@ -23,7 +23,7 @@ Project/
 
 `02_baselines_eo_gap_race_and_age.ipynb` is self-contained: it reads `data/raw/`, does the preprocessing and the patient-level split, trains the models, and writes its tables to `results/eo_gap_race_age/` and its figure to `figures/baselines_eo_gap_race_age.png`.
 
-`05_adversarial_debiasing.ipynb` uses `src/common.py` and writes to `results/adversarial/` and `figures/adversarial_*.png`. It takes about 25 minutes on CPU (two PyTorch threads), most of it the λ sweep and the ten-split robustness check. Its test sections run only when `RUN_TEST = True` is set in the setup cell. Numbers differ slightly between CPUs (the notebook's section 1 shows one case), so a rerun on another machine can freeze a different configuration.
+`05_adversarial_debiasing.ipynb` uses `src/common.py` and writes to `results/adversarial/` and `figures/adversarial_*.png`. It takes about 25 minutes on CPU (two PyTorch threads), most of it the λ sweep and the ten-split robustness check. Its test sections run only when `RUN_TEST = True` is set in the setup cell. Numbers differ slightly between CPUs, so a rerun on another machine can freeze a different configuration. The committed outputs come from a cloud workstation. On another machine the stage-C check at the end of section 4 can stop the notebook by design; section 1 explains what to change. The comparison notebook should use the result files of the committed run rather than a rerun.
 
 ## Setup
 
@@ -45,7 +45,7 @@ python -c "import torch; print(torch.__version__)"   # must end in +cpu
 python -m ipykernel install --user --name fairness --display-name "Python 3 (fairness)"
 ```
 
-On Linux, XGBoost 3 also installs `nvidia-nccl-cu12` (about 300 MB), which a CPU-only machine does not use. To skip it, install the requirements without the `xgboost` line, then run `uv pip install --no-deps xgboost`.
+On Linux, XGBoost 3 also installs `nvidia-nccl-cu12`, which a CPU-only machine does not use. To skip it, install the requirements without the `xgboost` line, then run `uv pip install --no-deps xgboost`.
 
 macOS only: XGBoost needs an OpenMP runtime, and loading a second copy next to PyTorch's crashes the kernel. Link PyTorch's copy into the env instead of installing `libomp`:
 
