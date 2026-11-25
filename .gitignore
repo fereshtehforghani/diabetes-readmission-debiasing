@@ -11,3 +11,6 @@ results/
 figures/
 data/processed/
 data/raw/*.zip
+
+# Local Python environment
+.venv/
