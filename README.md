@@ -11,7 +11,8 @@ Project/
 ├── data/raw/                 diabetic_data.csv + IDS_mapping.csv (UCI)
 ├── notebooks/
 │   ├── 01_setup_and_data_audit.ipynb            data audit by race, age and sex
-│   └── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
+│   ├── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
+│   └── 04_jtt.ipynb                             Just Train Twice on the logistic regression, configurations frozen on validation
 ├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
 ├── results/                  CSV tables written by the notebooks (not tracked)
@@ -21,6 +22,8 @@ Project/
 ```
 
 `02_baselines_eo_gap_race_and_age.ipynb` is self-contained: it reads `data/raw/`, does the preprocessing and the patient-level split, trains the models, and writes its tables to `results/eo_gap_race_age/` and its figure to `figures/baselines_eo_gap_race_age.png`.
+
+`04_jtt.ipynb` takes its data, split, baseline and evaluation from `src/common.py`. It freezes the selected configurations in `results/jtt/frozen.json` before any test metric of a JTT model is computed, and writes its tables to `results/jtt/` and its figures to `figures/jtt_*.png`.
 
 ## Setup
 
@@ -44,7 +47,7 @@ cd notebooks
 jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=fairness 02_baselines_eo_gap_race_and_age.ipynb
 ```
 
-The baseline notebook takes about one minute.
+The baseline notebook takes about one minute, notebook 04 about 20 seconds.
 
 ## Shared module
 
@@ -91,10 +94,31 @@ Test set: 19,545 encounters, 2,200 positives. Mean ± std over five seeds.
 - **Age:** every model catches 69–77 % of the readmissions of patients under 30 but only 35–42 % of those aged 30 and over. The gap is far above chance (permutation p < 0.001).
 - **Race:** the gap is driven by the Hispanic, Asian and Other groups (35, 16 and 23 test positives) and is not distinguishable from chance (p = 0.43–0.82). Caucasian and African-American patients have nearly the same TPR (0.40 vs 0.37–0.42).
 
+## Just Train Twice results
+
+Notebook 04, logistic regression, split seed 0. JTT refits the model with weight λ on the training encounters the baseline gets wrong at threshold τ; neither stage uses group labels. One configuration per target was selected on validation from a 3 × 8 grid and frozen before the test set was used: **JTT-race** (τ = 0.107, the baseline's best-balanced-accuracy threshold, λ = 1.1) and **JTT-age** (same τ, λ = 1.25). The gap compared is the equalized-odds gap (larger of the recall and false-alarm gaps) between the two groups of each attribute with at least 200 validation positives.
+
+Test set, JTT minus baseline, paired patient-level bootstrap (1,000 resamples), 95 % intervals:
+
+| Comparison | Baseline | JTT | Difference |
+|---|---|---|---|
+| JTT-age: gap `30-59` vs `>=60` | 0.083 | 0.066 | −0.018 [−0.025, −0.012] |
+| JTT-race: gap Caucasian vs African-American | 0.030 | 0.024 | −0.006 [−0.016, +0.009] |
+| JTT-age: balanced accuracy | 0.602 | 0.602 | −0.001 [−0.005, +0.003] |
+| JTT-race: balanced accuracy | 0.602 | 0.601 | −0.001 [−0.004, +0.002] |
+
+- **Age:** the whole interval is below zero, so JTT-age reduces the `30-59` vs `>=60` gap. It narrows from both sides: the `30-59` false-alarm rate rises from 0.132 to 0.143 and the `>=60` rate falls from 0.215 to 0.209. The three-group age gap barely moves (0.343 to 0.330), because it is set by the under-30 recall of 0.689, the same for all models.
+- **Race:** the interval contains zero, so no reduction is claimed.
+- **Cost:** the paired differences in recall, false-alarm rate and balanced accuracy all have intervals that contain zero.
+
 ## Progress
 
 - [x] Environment and data
 - [x] Data audit (`notebooks/01_setup_and_data_audit.ipynb`)
 - [x] Preprocessing, patient-level split, four baselines and bias analysis (`notebooks/02_baselines_eo_gap_race_and_age.ipynb`)
 - [x] One-page baseline report (`report/baseline_report.tex`)
-- [ ] Debiasing methods: reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing
+- [ ] Debiasing methods
+  - [ ] Reweighting
+  - [x] Just Train Twice (`notebooks/04_jtt.ipynb`); split robustness (6.6) and findings (6.7) still to come
+  - [ ] Adversarial debiasing
+  - [ ] Equalized-odds post-processing

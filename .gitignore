@@ -11,3 +11,4 @@ results/
 figures/
 data/processed/
 data/raw/*.zip
+.venv/
