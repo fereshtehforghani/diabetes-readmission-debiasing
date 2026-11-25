@@ -12,6 +12,7 @@ Project/
 ├── notebooks/
 │   ├── 01_setup_and_data_audit.ipynb            data audit by race, age and sex
 │   └── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
+├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
 ├── results/                  CSV tables written by the notebooks (not tracked)
 ├── figures/                  PNG figures written by the notebooks (not tracked)
