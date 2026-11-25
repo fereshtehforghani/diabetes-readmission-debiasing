@@ -8,7 +8,8 @@ __pycache__/
 # Not tracked: proposal PDFs, generated outputs, processed data
 *.pdf
 results/
-figures/
+figures/*
+!figures/slides/
 data/processed/
 data/raw/*.zip
 

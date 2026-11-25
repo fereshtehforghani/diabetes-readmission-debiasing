@@ -15,8 +15,10 @@ Project/
 │   └── 05_adversarial_debiasing.ipynb            adversarial debiasing against the MLP: λ sweep, selection, test, ten-split robustness
 ├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
+├── report/adversarial_charts.py makes figures/slides/ from notebook 02's gap table and results/adversarial/
 ├── results/                  CSV tables written by the notebooks (not tracked)
 ├── figures/                  PNG figures written by the notebooks (not tracked)
+│   └── slides/               slide charts for the baseline and adversarial results (tracked)
 ├── src/common.py             shared preprocessing, baselines and evaluation for the method notebooks
 └── requirements.txt
 ```
