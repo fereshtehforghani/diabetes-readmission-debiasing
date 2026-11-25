@@ -16,6 +16,7 @@ Project/
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
 ├── results/                  CSV tables written by the notebooks (not tracked)
 ├── figures/                  PNG figures written by the notebooks (not tracked)
+├── src/common.py             shared preprocessing, baselines and evaluation for the method notebooks
 └── requirements.txt
 ```
 
@@ -44,6 +45,23 @@ jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel
 ```
 
 The baseline notebook takes about one minute.
+
+## Shared module
+
+`src/common.py` holds notebook 02's preprocessing, split, logistic regression and MLP, and the evaluation every method notebook uses: `evaluate` (overall and per-group metrics with recall, false-alarm and equalized-odds gaps), `select` (the validation selection rule), `Bootstrap` (patient-level intervals and paired differences) and `permutation_test`. Notebook 02 is unchanged.
+
+```python
+import sys, pathlib
+ROOT = pathlib.Path.cwd().parent if pathlib.Path.cwd().name == "notebooks" else pathlib.Path.cwd()
+sys.path.insert(0, str(ROOT))
+from src.common import load_data, fit_logreg, budget_threshold, evaluate
+
+data = load_data()                       # split seed 0, the split of notebook 02
+p = fit_logreg(data)                     # scores for train, val and test
+row, by_group = evaluate(data, "test", p["test"], budget_threshold(p["val"]))
+```
+
+To check that a machine reproduces notebook 02, run `python -m src.common` from the project root (about 10 s). Add `--mlp` to include the MLP, which needs PyTorch (about 1 min).
 
 ## Conventions
 
