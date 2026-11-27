@@ -2,7 +2,7 @@
 
 EECS 6320 (Fairness and Biases) group project — Ngoc Dang Khoa Bui, Mohammad Amin Karami, Komeil Yahyazadeh, Fereshteh Forghani.
 
-We compare four debiasing methods (reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing) for 30-day readmission prediction among diabetic patients on the UCI *Diabetes 130-US Hospitals* dataset. The repository so far covers the data audit, four baseline models and their bias analysis across race and age (stage 1), and the first debiasing method, adversarial debiasing (notebook 05).
+We compare four debiasing methods (reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing) for 30-day readmission prediction among diabetic patients on the UCI *Diabetes 130-US Hospitals* dataset. The repository so far covers the data audit, four baseline models and their bias analysis across race and age (stage 1), and the second debiasing method, adversarial debiasing (notebook 05).
 
 ## Layout
 
@@ -12,7 +12,7 @@ Project/
 ├── notebooks/
 │   ├── 01_setup_and_data_audit.ipynb            data audit by race, age and sex
 │   ├── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
-│   ├── 04_jtt.ipynb                             Just Train Twice on the logistic regression, configurations frozen on validation
+│   ├── 04_jtt.ipynb                             Just Train Twice on the four baselines: grid, selection and freeze on validation, test
 │   └── 05_adversarial_debiasing.ipynb            adversarial debiasing against the MLP: λ sweep, selection, test, ten-split robustness
 ├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
@@ -21,12 +21,13 @@ Project/
 ├── figures/                  PNG figures written by the notebooks (not tracked)
 │   └── slides/               slide charts for the baseline and adversarial results (tracked)
 ├── src/common.py             shared preprocessing, baselines and evaluation for the method notebooks
+├── src/jtt_models.py         notebook 02's random forest, XGBoost and MLP with training weights, for notebook 04
 └── requirements.txt
 ```
 
 `02_baselines_eo_gap_race_and_age.ipynb` is self-contained: it reads `data/raw/`, does the preprocessing and the patient-level split, trains the models, and writes its tables to `results/eo_gap_race_age/` and its figure to `figures/baselines_eo_gap_race_age.png`.
 
-`04_jtt.ipynb` takes its data, split, baseline and evaluation from `src/common.py`. It freezes the selected configurations in `results/jtt/frozen.json` before any test metric of a JTT model is computed, and writes its tables to `results/jtt/` and its figures to `figures/jtt_*.png`.
+`04_jtt.ipynb` applies Just Train Twice to all four baselines of notebook 02 (logistic regression, random forest, XGBoost and MLP) with one procedure. It takes its data, split, logistic regression, MLP baseline and evaluation from `src/common.py`, and the random forest, XGBoost and a weighted copy of the MLP from `src/jtt_models.py`. For each model it freezes the selected configurations in `results/jtt/<model>/frozen.json` before any test metric of a JTT model is computed, then evaluates them on the test set. It writes its tables to `results/jtt/<model>/` and `results/jtt/summary_test.csv`, and its figures to `figures/jtt_*.png`.
 
 `05_adversarial_debiasing.ipynb` uses `src/common.py` and writes to `results/adversarial/` and `figures/adversarial_*.png`. It takes about 25 minutes on CPU (two PyTorch threads), most of it the λ sweep and the ten-split robustness check. Its test sections run only when `RUN_TEST = True` is set in the setup cell. Numbers differ slightly between CPUs, so a rerun on another machine can freeze a different configuration. The committed outputs come from a cloud workstation. On another machine the stage-C check at the end of section 4 can stop the notebook by design; section 1 explains what to change. The comparison notebook should use the result files of the committed run rather than a rerun.
 
@@ -65,7 +66,7 @@ cd notebooks
 jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel_name=fairness 02_baselines_eo_gap_race_and_age.ipynb
 ```
 
-The baseline notebook takes about one minute, notebook 04 about 20 seconds.
+The baseline notebook takes about one minute. Notebook 04 takes 20–35 minutes on an Apple M5 CPU, most of it the random-forest and XGBoost grids, so add `--ExecutePreprocessor.timeout=-1` when you run it from the command line.
 
 ## Shared module
 
@@ -114,20 +115,28 @@ Test set: 19,545 encounters, 2,200 positives. Mean ± std over five seeds.
 
 ## Just Train Twice results
 
-Notebook 04, logistic regression, split seed 0. JTT refits the model with weight λ on the training encounters the baseline gets wrong at threshold τ; neither stage uses group labels. One configuration per target was selected on validation from a 3 × 8 grid and frozen before the test set was used: **JTT-race** (τ = 0.107, the baseline's best-balanced-accuracy threshold, λ = 1.1) and **JTT-age** (same τ, λ = 1.25). The gap compared is the equalized-odds gap (larger of the recall and false-alarm gaps) between the two groups of each attribute with at least 200 validation positives.
+Notebook 04, split seed 0, all four baselines of notebook 02. JTT refits a model with weight λ on the training encounters its baseline gets wrong at threshold τ; neither stage uses group labels. For each model, one configuration per target was selected on validation from a 3 × 8 grid (seeds 0–4 for the random forest, XGBoost and the MLP) and frozen before the test set was used. The gap compared is the equalized-odds gap (the larger of the recall gap and the false-alarm gap) between the two groups of each attribute with at least 200 validation positives: Caucasian vs African-American for race, `30-59` vs `>=60` for age.
 
-Test set, JTT minus baseline, paired patient-level bootstrap (1,000 resamples), 95 % intervals:
+Test set, JTT minus the matched baseline: paired patient-level bootstrap with 1,000 resamples (for the seeded models, the gap is averaged over seeds 0–4 within each resample), 95 % intervals. A reduction is claimed only if the whole interval is below zero. For the random forest, the interval against `control_w1` (the forest fitted with every weight equal to 1) must be below zero as well. τ: `tau_05` = 0.5, `tau_top20` = the baseline's top-20 % threshold, `tau_ba` = its best-balanced-accuracy threshold.
 
-| Comparison | Baseline | JTT | Difference |
-|---|---|---|---|
-| JTT-age: gap `30-59` vs `>=60` | 0.083 | 0.066 | −0.018 [−0.025, −0.012] |
-| JTT-race: gap Caucasian vs African-American | 0.030 | 0.024 | −0.006 [−0.016, +0.009] |
-| JTT-age: balanced accuracy | 0.602 | 0.602 | −0.001 [−0.005, +0.003] |
-| JTT-race: balanced accuracy | 0.602 | 0.601 | −0.001 [−0.004, +0.002] |
+| Model | Target | Frozen configuration | Baseline gap | JTT gap | Difference [95 % CI] | Claimed | Seeds with a smaller gap | Cost: balanced accuracy [95 % CI] |
+|---|---|---|---|---|---|---|---|---|
+| Logistic regression | race | `tau_ba`, λ = 1.1 | 0.030 | 0.024 | −0.006 [−0.016, +0.009] | no | one fit | −0.0010 [−0.0037, +0.0017] |
+| | age | `tau_ba`, λ = 1.25 | 0.083 | 0.066 | −0.018 [−0.025, −0.012] | **yes** | one fit | −0.0008 [−0.0053, +0.0034] |
+| Random forest | race | `tau_top20`, λ = 1.1 | 0.012 | 0.008 | −0.004 [−0.024, +0.024] | no | 5 of 5 | −0.0014 [−0.0045, +0.0018] |
+| | age | `tau_05`, λ = 20 | 0.048 | 0.056 | +0.007 [−0.026, +0.027] | no | 0 of 5 | −0.0068 [−0.0126, −0.0007] |
+| XGBoost | race | `tau_top20`, λ = 1.25 | 0.011 | 0.014 | +0.002 [−0.016, +0.016] | no | 2 of 5 | −0.0015 [−0.0057, +0.0026] |
+| | age | `tau_top20`, λ = 1.1 | 0.051 | 0.058 | +0.007 [+0.004, +0.012] | no | 0 of 5 | +0.0004 [−0.0017, +0.0024] |
+| MLP | race | `tau_05`, λ = 1.1 | 0.021 | 0.018 | −0.003 [−0.011, +0.008] | no | 3 of 5 | −0.0011 [−0.0032, +0.0012] |
+| | age | `tau_top20`, λ = 1.25 | 0.051 | 0.055 | +0.004 [−0.012, +0.010] | no | 2 of 5 | −0.0039 [−0.0075, −0.0001] |
 
-- **Age:** the whole interval is below zero, so JTT-age reduces the `30-59` vs `>=60` gap. It narrows from both sides: the `30-59` false-alarm rate rises from 0.132 to 0.143 and the `>=60` rate falls from 0.215 to 0.209. The three-group age gap barely moves (0.343 to 0.330), because it is set by the under-30 recall of 0.689, the same for all models.
-- **Race:** the interval contains zero, so no reduction is claimed.
-- **Cost:** the paired differences in recall, false-alarm rate and balanced accuracy all have intervals that contain zero.
+- **Claimed:** one of the eight comparisons, the logistic regression's age gap. It narrows from both sides: the `30-59` false-alarm rate rises from 0.132 to 0.143 and the `>=60` rate falls from 0.215 to 0.209.
+- **Not claimed:** every race comparison, and the age comparisons of the random forest, XGBoost and the MLP. XGBoost's JTT-age widened its age gap: the interval lies wholly above zero, and the gap is larger than the baseline's in all five seeds. Against `control_w1`, the random forest's differences are −0.003 [−0.024, +0.025] for race and +0.005 [−0.023, +0.025] for age.
+- **Validation gains that did not carry over to test:** on validation, the seeded models' age gap was a recall gap, with `30-59` ahead by 0.07–0.09, and the frozen configurations narrowed it. On test, the two groups' recall differs by at most 0.022 and the gap is a false-alarm gap of about 0.05.
+- **Cost:** for six of the eight configurations, balanced accuracy changes by less than 0.002 and the interval contains zero. The random forest's and the MLP's JTT-age cost 0.0068 and 0.0039, with intervals below zero.
+- **Race:** the five-group race gaps stay at chance level for every model (equalized-odds permutation p ≥ 0.28).
+
+These results come from one split. The ten-split robustness check and the final findings are still to come. `figures/jtt_test_summary.png` shows the eight comparisons.
 
 ## Progress
 
@@ -137,6 +146,6 @@ Test set, JTT minus baseline, paired patient-level bootstrap (1,000 resamples), 
 - [x] One-page baseline report (`report/baseline_report.tex`)
 - [ ] Debiasing methods
   - [ ] Reweighting
-  - [x] Just Train Twice (`notebooks/04_jtt.ipynb`); split robustness (6.6) and findings (6.7) still to come
+  - [x] Just Train Twice (`notebooks/04_jtt.ipynb`); ten-split robustness and final findings still to come
   - [x] Adversarial debiasing (`notebooks/05_adversarial_debiasing.ipynb`)
   - [ ] Equalized-odds post-processing
