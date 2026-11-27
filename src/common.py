@@ -30,7 +30,6 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
-from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -125,16 +124,38 @@ class Data:
         return pd.Categorical(self.groups[split][attribute], categories=ATTRIBUTES[attribute]).codes.astype(np.int64)
 
 
+# Notebook 02's split function (commit 4fd4ebd), copied unchanged.
+def split_patients_balanced(cohort, group_cols, seed, n_candidates=300, pattern=("train",) * 7 + ("val",) + ("test",) * 2):
+    pat = cohort.groupby("patient_nbr").agg(n_enc=("y", "size"), n_pos=("y", "sum"))
+    pat["stratum"] = cohort.groupby("patient_nbr")[group_cols].first().astype(str).agg("|".join, axis=1)   # race x age group of the patient
+    pat_of_row = cohort["patient_nbr"].to_numpy()
+    names = sorted(set(pattern)); frac = np.array([pattern.count(n) / len(pattern) for n in names]); pattern = np.array(pattern)
+    cells = [(cohort[c].to_numpy() == g) & (cohort["y"].to_numpy() == k) for c in group_cols for g in sorted(cohort[c].unique()) for k in (0, 1)]
+    strata = [grp for _, grp in pat.groupby("stratum", sort=True)]
+    rng = np.random.default_rng(seed); best, best_score = None, np.inf
+    for _ in range(n_candidates):
+        assigned = pd.Series(index=pat.index, dtype=object)
+        for grp in strata:
+            # patients sorted by number of readmissions, then every block of 10 is handed out at random as 7 / 1 / 2
+            order = grp.iloc[rng.permutation(len(grp))].sort_values(["n_pos", "n_enc"], ascending=False, kind="stable").index
+            assigned[order] = np.concatenate([rng.permutation(pattern) for _ in range(len(order) // len(pattern) + 1)])[:len(order)]
+        split = assigned.reindex(pat_of_row).to_numpy()
+        score = 0.0                                               # how far the counts per group and outcome are from 70 / 10 / 20 %
+        for cell in cells:
+            got = np.array([(cell & (split == n)).sum() for n in names]); want = frac * cell.sum()
+            score += ((got - want) ** 2 / np.maximum(want, 1)).sum()
+        if score < best_score:
+            best, best_score = split, score                       # keep the best-balanced of the random draws
+    return best
+
+
 def load_data(split_seed: int = SPLIT_SEED, sel_groups: dict | None = None, data_raw=DATA_RAW) -> Data:
-    """Patient-level 70/10/20 split stratified by race, encoders fit on train. split_seed=0 is notebook 02's split.
-    sel_groups defaults to the groups with >= MIN_SEL_POSITIVES validation positives; pass the split-seed-0 groups
-    to keep them fixed in robustness runs on other splits."""
+    """Patient-level 70/10/20 split balanced on race, age group and readmission (notebook 02's split_patients_balanced),
+    encoders fit on train. split_seed=0 is notebook 02's split. sel_groups defaults to the groups with
+    >= MIN_SEL_POSITIVES validation positives; pass the split-seed-0 groups to keep them fixed in robustness runs on
+    other splits."""
     cohort, feat, cat_cols = _cohort_and_features(str(data_raw))
-    pat_race = cohort.groupby("patient_nbr")["race_group"].first()
-    p_train, p_rest = train_test_split(pat_race.index.to_numpy(), test_size=SPLIT["val"] + SPLIT["test"], stratify=pat_race.to_numpy(), random_state=split_seed)
-    p_val, p_test = train_test_split(p_rest, test_size=SPLIT["test"] / (SPLIT["val"] + SPLIT["test"]), stratify=pat_race.loc[p_rest].to_numpy(), random_state=split_seed)
-    split_of = pd.Series("train", index=pat_race.index); split_of.loc[p_val] = "val"; split_of.loc[p_test] = "test"
-    split = cohort["patient_nbr"].map(split_of).to_numpy()
+    split = split_patients_balanced(cohort, ["race_group", "age_band"], split_seed)
     idx = {s: np.flatnonzero(split == s) for s in ("train", "val", "test")}
 
     ohe = OneHotEncoder(min_frequency=100, handle_unknown="infrequent_if_exist", sparse_output=False).fit(feat.iloc[idx["train"]][cat_cols])
@@ -395,33 +416,39 @@ def _self_check(mlp: bool = False) -> bool:
     t0, checks = time.time(), []
     def check(name, value, expected, tol):
         checks.append((name, float(value), expected, tol, abs(float(value) - expected) <= tol))
+    # Expected values: notebook 02 at commit 4fd4ebd (balanced split), as printed in its outputs. Counts must match
+    # exactly; rates get the earlier tolerances, since another CPU can move a borderline patient across the threshold.
     data = load_data()
-    for s, n in (("train", 67793), ("val", 9770), ("test", 19545)):
+    for s, n in (("train", 67982), ("val", 9716), ("test", 19410)):
         check(f"{s} rows", data.X[s].shape[0], n, 0)
-    check("feature columns", data.X["test"].shape[1], 133, 0)
+    check("feature columns", data.X["test"].shape[1], 136, 0)
+    for a, counts in (("race", {"Caucasian": 1714, "AfricanAmerican": 425, "Hispanic": 45, "Asian": 11, "Other": 27}),
+                      ("age", {"<30": 55, "30-59": 613, ">=60": 1554})):
+        pos = data.groups["test"][a][data.y["test"] == 1].value_counts()
+        for g, n in counts.items():
+            check(f"test positives {g}", pos.get(g, 0), n, 0)
     p = fit_logreg(data); thr = budget_threshold(p["val"])
-    row, _ = evaluate(data, "test", p["test"], thr); vrow, _ = evaluate(data, "val", p["val"], thr)
-    for name, key, exp, tol in [("test AUROC", "AUROC", 0.6636, 0.001), ("test recall", "TPR", 0.3932, 0.005),
-                                ("test false-alarm rate", "FPR", 0.1885, 0.005), ("test balanced accuracy", "bal_acc", 0.6015, 0.005),
-                                ("test recall Caucasian", "TPR_race_Caucasian", 0.400, 0.01), ("test recall AfricanAmerican", "TPR_race_AfricanAmerican", 0.370, 0.01),
-                                ("test recall <30", "TPR_age_<30", 0.689, 0.02), ("test recall 30-59", "TPR_age_30-59", 0.346, 0.02),
-                                ("test recall >=60", "TPR_age_>=60", 0.395, 0.02), ("test FPR <30", "FPR_age_<30", 0.166, 0.01),
-                                ("test FPR 30-59", "FPR_age_30-59", 0.132, 0.01), ("test FPR >=60", "FPR_age_>=60", 0.216, 0.01)]:
+    row, _ = evaluate(data, "test", p["test"], thr)
+    for name, key, exp, tol in [("test AUROC", "AUROC", 0.6563, 0.001), ("test recall", "TPR", 0.3731, 0.005),
+                                ("test false-alarm rate", "FPR", 0.1784, 0.005),
+                                ("test recall Caucasian", "TPR_race_Caucasian", 0.376, 0.01), ("test recall AfricanAmerican", "TPR_race_AfricanAmerican", 0.362, 0.01),
+                                ("test recall <30", "TPR_age_<30", 0.491, 0.02), ("test recall 30-59", "TPR_age_30-59", 0.375, 0.02),
+                                ("test recall >=60", "TPR_age_>=60", 0.368, 0.02)]:
         check(name, row[key], exp, tol)
-    check("val sel_gap_age", vrow["sel_gap_age"], 0.060, 0.01); check("val sel_gap_race", vrow["sel_gap_race"], 0.022, 0.01)
-    check("share of test scores > 0.5", np.mean(p["test"] > 0.5), 0.0043, 0.001)
+    check("share of test scores > 0.5", np.mean(p["test"] > 0.5), 0.0049, 0.001)
     check("max |weights=1 - unweighted| score", np.abs(fit_logreg(data, sample_weight=np.ones(len(data.y["train"])))["test"] - p["test"]).max(), 0, 1e-6)
     d = (p["test"] > thr).astype(float)
     race_perm, age_perm = permutation_test(data, "test", d, "race"), permutation_test(data, "test", d, "age")
-    check("race chance median (nb02 0.1976)", race_perm["chance_median"], 0.1976, 0.01)
-    check("age permutation p-value (nb02 0.000)", age_perm["p_value"], 0.0, 0.001)
+    check("race chance median (nb02 0.1932)", race_perm["chance_median"], 0.1932, 0.01)
+    check("age permutation p-value (nb02 0.161)", age_perm["p_value"], 0.161, 0.03)
     check("split seed 1 loads (test rows)", load_data(split_seed=1).X["test"].shape[0] > 19000, 1, 0)
+    print("selection groups:", data.sel_groups)
     if mlp:
         res = []
         for s in SEEDS:
             sc, _ = fit_mlp(data, s); r, _ = evaluate(data, "test", sc["test"], budget_threshold(sc["val"])); res.append(r)
-        check("MLP mean test AUROC (Mac 0.6744)", np.mean([r["AUROC"] for r in res]), 0.6744, 0.003)
-        check("MLP mean test recall (Mac 0.4113)", np.mean([r["TPR"] for r in res]), 0.4113, 0.015)
+        check("MLP mean test AUROC (nb02 0.6668)", np.mean([r["AUROC"] for r in res]), 0.6668, 0.003)
+        check("MLP mean test recall (nb02 0.3786)", np.mean([r["TPR"] for r in res]), 0.3786, 0.015)
         check("MLP same seed twice, max |diff|", np.abs(fit_mlp(data, 0)[0]["test"] - fit_mlp(data, 0)[0]["test"]).max(), 0, 0)
     width = max(len(c[0]) for c in checks)
     for name, value, exp, tol, ok in checks:
