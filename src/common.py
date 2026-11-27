@@ -1,11 +1,11 @@
 """Shared data, baselines and evaluation for the method notebooks.
 
-The preprocessing, split, logistic regression, MLP, top-20 % threshold, bootstrap and
+The preprocessing, split, four baselines, top-20 % threshold, bootstrap and
 permutation test are lifted from notebooks/02_baselines_eo_gap_race_and_age.ipynb, which
 stays unchanged. Additions: the split seed is an argument, group labels and patient ids are
 kept for all three splits, `fit_logreg` takes sample weights, `fit_mlp` returns the model at
-its best epoch, and `evaluate` / `select` / `Bootstrap` give every notebook the same metrics,
-selection rule and intervals.
+its best epoch, `fit_xgb` returns the fitted model, and `evaluate` / `select` / `Bootstrap` give
+every notebook the same metrics, selection rule and intervals.
 
     import sys, pathlib
     ROOT = pathlib.Path.cwd().parent if pathlib.Path.cwd().name == "notebooks" else pathlib.Path.cwd()
@@ -200,6 +200,25 @@ def fit_mlp(data: Data, seed: int, max_epochs: int = 40, patience: int = 6, batc
     with torch.no_grad():
         scores = {s: torch.sigmoid(model(torch.tensor(data.X[s]))).squeeze(1).numpy() for s in data.X}
     return scores, model
+
+
+def fit_xgb(data: Data, seed: int, n_jobs: int = 4):
+    """Notebook 02's XGBoost (depth-4 trees, learning rate 0.03, early stopping on validation log-loss).
+    Returns (scores, model): scores for train, val and test from the best iteration, and the fitted XGBClassifier
+    (model.best_iteration). xgboost is imported here only."""
+    from xgboost import XGBClassifier
+    m = XGBClassifier(n_estimators=3000, learning_rate=0.03, max_depth=4, subsample=0.8, colsample_bytree=0.8, min_child_weight=5,
+                      tree_method="hist", eval_metric="logloss", early_stopping_rounds=100, random_state=seed, n_jobs=n_jobs)
+    m.fit(data.X["train"], data.y["train"], eval_set=[(data.X["val"], data.y["val"])], verbose=False)
+    return {s: m.predict_proba(data.X[s])[:, 1] for s in data.X}, m
+
+
+def fit_rf(data: Data, seed: int, n_jobs: int = -1):
+    """Notebook 02's random forest (500 trees, at least 25 rows per leaf). Returns scores for train, val and test."""
+    from sklearn.ensemble import RandomForestClassifier
+    m = RandomForestClassifier(n_estimators=500, min_samples_leaf=25, max_features="sqrt", n_jobs=n_jobs, random_state=seed)
+    m.fit(data.X["train"], data.y["train"])
+    return {s: m.predict_proba(data.X[s])[:, 1] for s in data.X}
 
 
 def budget_threshold(val_scores, budget: float = BUDGET) -> float:
