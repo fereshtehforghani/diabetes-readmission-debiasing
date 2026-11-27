@@ -69,7 +69,7 @@ The baseline notebook takes about one minute.
 
 ## Shared module
 
-`src/common.py` holds notebook 02's preprocessing, split and four baselines (`fit_logreg`, `fit_rf`, `fit_xgb`, `fit_mlp`), and the evaluation every method notebook uses: `evaluate` (overall and per-group metrics with recall, false-alarm and equalized-odds gaps), `select` (the validation selection rule), `Bootstrap` (patient-level intervals and paired differences) and `permutation_test`. Notebook 02 has since moved to a balanced split that this module does not have yet; see *Balanced split* below.
+`src/common.py` holds notebook 02's preprocessing, split and four baselines (`fit_logreg`, `fit_rf`, `fit_xgb`, `fit_mlp`), and the evaluation every method notebook uses: `evaluate` (overall and per-group metrics with recall, false-alarm and equalized-odds gaps), `select` (the validation selection rule), `Bootstrap` (patient-level intervals and paired differences) and `permutation_test`. Since 27 Nov it uses notebook 02's balanced split (`split_patients_balanced`, copied unchanged); see *Balanced split* below.
 
 ```python
 import sys, pathlib
@@ -115,7 +115,7 @@ Notebook 02 now balances the split on race, age group and readmission (`split_pa
 | 30–59 | 10.3 | 10.4 | 10.3 |
 | 60 and over | 12.0 | 11.9 | 12.0 |
 
-**`src/common.py` is not changed and still uses the earlier race-stratified split.** Until it is updated, `load_data()` does not return notebook 02's split, `python -m src.common` checks against the earlier notebook 02 numbers, and the adversarial notebooks (05, 05b) and their committed results are on the earlier split. To rerun a method on the balanced split, copy `split_patients_balanced` from notebook 02 into `load_data`.
+**`src/common.py` uses this split since 27 Nov.** `load_data()` calls notebook 02's `split_patients_balanced`, copied unchanged, and `python -m src.common` checks the result against notebook 02's numbers on the balanced split. Notebook 05 (MLP) is rerun on it. Notebook 05b (logistic regression and XGBoost) and its committed results are still on the earlier split, and so is any branch that has not merged this change: a method notebook that calls `load_data()` gets the balanced split once it does.
 
 ## Baseline results
 
@@ -131,7 +131,7 @@ Balanced split. Test set: 19,410 encounters, 2,222 positives. Mean ± std over f
 - **Age:** the models catch 49–64 % of the readmissions of patients under 30 but 35–43 % of those aged 30 and over. For random forest, XGBoost and the MLP the gap is above chance in every seed (permutation p ≤ 0.03); for logistic regression it is not (p = 0.16).
 - **Race:** the gap is driven by the Hispanic and Other groups (45 and 27 test positives) and is not clearly above chance (2 of 20 runs reach p < 0.05). Caucasian and African-American patients have nearly the same TPR (0.38 vs 0.36–0.40).
 
-Earlier split, for reference (what `src/common.py` and notebooks 05 / 05b use): EO gap 0.122 / 0.214 / 0.175 / 0.175 for race and 0.343 / 0.397 / 0.376 / 0.345 for age (logistic regression / random forest / XGBoost / MLP).
+Earlier split, for reference (what notebook 05b's committed results use): EO gap 0.122 / 0.214 / 0.175 / 0.175 for race and 0.343 / 0.397 / 0.376 / 0.345 for age (logistic regression / random forest / XGBoost / MLP).
 
 ## Progress
 
