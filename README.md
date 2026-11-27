@@ -16,7 +16,7 @@ Project/
 │   └── 05b_adversarial_logreg_xgboost.ipynb      the same method on logistic regression and XGBoost, and a four-model summary
 ├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
-├── report/adversarial_charts.py makes figures/slides/ from notebook 02's gap table, results/adversarial/ and results/adversarial_logreg_xgboost/
+├── report/adversarial_charts.py makes six plain-language charts in figures/slides/ from notebook 02's per-group recall table, results/adversarial/ and results/adversarial_logreg_xgboost/ (run notebooks 05 and 05b first)
 ├── results/                  CSV tables written by the notebooks (not tracked)
 ├── figures/                  PNG figures written by the notebooks (not tracked)
 │   └── slides/               slide charts for the baseline and adversarial results (tracked)

@@ -1,13 +1,17 @@
-"""Slide charts for the baseline and adversarial-debiasing results.
+"""Slide charts for the adversarial-debiasing results, written to be read without the notebooks.
 
-Reads the files notebook 05 writes to results/adversarial/, the baseline gap table printed by notebook 02
-(copied below) and, for chart 7, notebook 05b's results/adversarial_logreg_xgboost/. Writes seven PNGs to
-figures/slides/ (six if notebook 05b has not been run). Run from the project root:
+Reads notebook 05's results/adversarial/ (MLP) and notebook 05b's results/adversarial_logreg_xgboost/ (logistic
+regression and XGBoost), plus notebook 02's per-group recall table, copied below. Writes six PNGs to
+figures/slides/. Run notebooks 05 and 05b with RUN_TEST = True first, then, from the project root:
 
     python report/adversarial_charts.py
+
+Before saving, each chart checks the numbers it shows against the notebooks' Findings sections. Rates and gaps
+are in percentage points (1 point = 0.01 in the notebooks' tables); AUROC keeps its 0-1 scale.
 """
 import json
 import pathlib
+import sys
 import textwrap
 
 import numpy as np
@@ -15,242 +19,317 @@ import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-RES = ROOT / "results" / "adversarial"
+RES_A = ROOT / "results" / "adversarial"                  # notebook 05: MLP
+RES_B = ROOT / "results" / "adversarial_logreg_xgboost"   # notebook 05b: logistic regression and XGBoost
 OUT = ROOT / "figures" / "slides"
-OUT.mkdir(parents=True, exist_ok=True)
 
-INK, MUTED, GRID, LIGHT = "#0b0b0b", "#52514e", "#e5e7eb", "#b4b2ad"
-BLUE, ORANGE, AQUA = "#2a78d6", "#eb6834", "#1baf7a"
-plt.rcParams.update({"figure.facecolor": "white", "axes.facecolor": "white", "axes.edgecolor": MUTED, "axes.labelcolor": INK,
-                     "xtick.color": MUTED, "ytick.color": MUTED, "text.color": INK, "font.size": 12, "axes.titlesize": 13,
-                     "axes.titleweight": "bold", "legend.frameon": False, "legend.fontsize": 11, "axes.spines.top": False,
-                     "axes.spines.right": False, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.8, "axes.axisbelow": True})
-SIZE, DPI = (12, 6.4), 200
+INK, MUTED, GRID, BAND, GREY, BLUE = "#16181d", "#5f6368", "#e5e7eb", "#eef0f2", "#cfd3d8", "#2a78d6"
+MODELS = [("logreg", "Logistic regression"), ("xgboost", "XGBoost"), ("mlp", "MLP")]
+RACE_PAIR = "race (Caucasian vs AfricanAmerican) eqodds_gap"
+PTS = 100          # fractions -> percentage points
+MINUS = "−"
 
 
-def save(fig, name, note):
-    fig.text(0.01, -0.02, textwrap.fill(note, 150), fontsize=9, color=MUTED, ha="left", va="top")
-    fig.savefig(OUT / name, dpi=DPI, bbox_inches="tight")
+def style(bg="white"):
+    plt.rcParams.update({"figure.facecolor": bg, "axes.facecolor": bg, "savefig.facecolor": bg, "axes.edgecolor": MUTED,
+                         "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": INK, "text.color": INK,
+                         "font.size": 14, "axes.titlesize": 15, "axes.titleweight": "bold", "axes.titlelocation": "left",
+                         "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "grid.color": GRID,
+                         "grid.linewidth": 0.8, "axes.axisbelow": True})
+
+
+def num(v, fmt="+.1f"):
+    return format(v, fmt).replace("-", MINUS)
+
+
+def check(label, got, want, tol):
+    if abs(got - want) > tol:
+        raise AssertionError(f"{label}: got {got:.4f}, the notebook's Findings say {want}")
+
+
+BARE = False       # True: no title, subtitle or note (for slides that carry their own)
+
+
+def frame(fig, title, subtitle, note, right=0.97, bottom_in=1.3):
+    """Reserve space for a title and subtitle above the axes and a note below them."""
+    if BARE:
+        fig.subplots_adjust(right=right)
+        return
+    w, h = fig.get_size_inches()
+    fig.subplots_adjust(top=1 - 1.6 / h, bottom=bottom_in / h, right=right)
+    fig.text(0.01, 1 - 0.1 / h, title, ha="left", va="top", fontsize=21, fontweight="bold")
+    fig.text(0.01, 1 - 0.55 / h, textwrap.fill(subtitle, int(w * 10)), ha="left", va="top", fontsize=13.5, color=MUTED)
+    fig.text(0.01, 0.2 / h, textwrap.fill(note, int(w * 12.5)), ha="left", va="top", fontsize=11, color=MUTED)
+
+
+def save(fig, name):
+    OUT.mkdir(parents=True, exist_ok=True)
+    fig.savefig(OUT / name, dpi=200, bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
     print("wrote", OUT / name)
 
 
-val = pd.read_csv(RES / "val_grid.csv")
-paired = pd.read_csv(RES / "test_paired.csv")
-test = pd.read_csv(RES / "test_frozen.csv")
-robust = pd.read_csv(RES / "robustness_splits.csv")
-fresh = pd.read_csv(RES / "fresh_audit_val.csv")
-frozen = json.loads((RES / "frozen.json").read_text())
-FROZEN_RACE = frozen["selection"]["race"]["frozen_config"]          # lam=3
-LAM_RACE = FROZEN_RACE.split("=")[1]
+def load():
+    need = [RES_A / "test_paired.csv", RES_B / "test_paired.csv"]
+    missing = [str(p.relative_to(ROOT)) for p in need if not p.exists()]
+    if missing:
+        sys.exit(f"missing {', '.join(missing)}: run notebooks 05 and 05b with RUN_TEST = True first")
 
-# ------------------------------------------------------------------ 1. baselines: recall gap against chance (notebook 02)
-# Notebook 02, cell 20 output (test set, five seeds): equal-opportunity gap = max - min recall over the groups,
-# with the permutation test's chance median and 95th percentile (seed 0).
-NB02 = pd.DataFrame([
-    ("race", "Logistic regression", 0.1223, 0.0000, 0.1976, 0.3972), ("race", "Random forest", 0.2142, 0.0122, 0.2093, 0.4150),
-    ("race", "XGBoost", 0.1745, 0.0140, 0.2050, 0.4084), ("race", "MLP", 0.1748, 0.0721, 0.2044, 0.4095),
-    ("age", "Logistic regression", 0.3429, 0.0000, 0.0731, 0.1835), ("age", "Random forest", 0.3969, 0.0162, 0.0760, 0.1923),
-    ("age", "XGBoost", 0.3757, 0.0274, 0.0754, 0.1892), ("age", "MLP", 0.3452, 0.0108, 0.0743, 0.1844)],
-    columns=["attr", "model", "gap", "std", "chance_median", "chance_95"])
-fig, axes = plt.subplots(1, 2, figsize=SIZE, sharey=True)
-models = list(NB02.model.unique())[::-1]
-for ax, attr, title in zip(axes, ["age", "race"], ["Age (3 groups)", "Race (5 groups)"]):
-    d = NB02[NB02.attr == attr].set_index("model").loc[models]
-    y = np.arange(len(models))
-    ax.hlines(y, d.chance_median, d.chance_95, color=LIGHT, lw=9, zorder=1)
-    ax.plot(d.chance_median, y, "|", color=MUTED, ms=14, mew=2, zorder=2)
-    ax.errorbar(d.gap, y, xerr=d["std"], fmt="o", color=BLUE, ms=9, capsize=4, lw=2, zorder=3)
-    for yi, g in zip(y, d.gap):
-        ax.annotate(f"{g:.2f}", (g, yi), xytext=(0, 9), textcoords="offset points", ha="center", fontsize=11, color=INK)
-    ax.set_yticks(y); ax.set_yticklabels(models); ax.set_xlim(0, 0.5); ax.grid(axis="y", visible=False)
-    ax.set_title(title, loc="left"); ax.set_xlabel("recall gap (largest − smallest group recall), test")
-fig.legend(handles=[Line2D([], [], color=BLUE, marker="o", ls="", ms=9, label="observed gap (mean ± std over 5 seeds)"),
-                    Line2D([], [], color=LIGHT, lw=9, label="chance range: shuffled group labels, median to 95th percentile")],
-           loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.0))
-fig.suptitle("Baselines: the age gap is far above chance, the race gap is not", y=1.07, fontsize=15, fontweight="bold")
-save(fig, "01_baselines_gap_vs_chance.png", "Source: notebook 02 (test set, 19,545 encounters, top 20 % flagged). The age gap comes from the under-30 group (90 positives).")
+    def both(name):
+        return pd.concat([pd.read_csv(RES_B / name), pd.read_csv(RES_A / name).assign(model="mlp")], ignore_index=True)
 
-# ------------------------------------------------------------------ 2. validation trade-off
-fig, axes = plt.subplots(1, 2, figsize=SIZE, gridspec_kw=dict(wspace=0.3))
-for ax, target in zip(axes, ["age", "race"]):
-    v = val[val.target == target]
-    m = v.groupby("config", sort=False).mean(numeric_only=True)
-    base = m.loc["baseline"]
-    dx, gy = m.bal_acc - base.bal_acc, m[f"sel_gap_{target}"]
-    main = [c for c in m.index if c.startswith("lam=") and c != "lam=0"]
-    revised = [c for c in m.index if "," in c]
-    ax.axvspan(-0.1, -0.01, color=GRID, alpha=0.6, zorder=0)
-    ax.axvline(-0.01, color=MUTED, ls=":", lw=1.5)
-    ax.axhline(base[f"sel_gap_{target}"], color=MUTED, lw=1.2, zorder=1)
-    if revised:
-        ax.scatter(dx[revised], gy[revised], s=55, facecolors="none", edgecolors=LIGHT, lw=1.5, zorder=2)
-    ax.plot(dx[main], gy[main], "-o", color=BLUE, ms=8, lw=2, zorder=3)
-    pick = frozen["selection"][target]["frozen_config"]
-    for c in main:
-        if c != pick:
-            ax.annotate(c.split("=")[1], (dx[c], gy[c]), xytext=(6, 4), textcoords="offset points", fontsize=10, color=INK)
-    ax.scatter([0], [base[f"sel_gap_{target}"]], marker="s", s=90, color=MUTED, zorder=4)
-    ax.scatter([dx["lam=0"]], [gy["lam=0"]], marker="D", s=80, color=ORANGE, zorder=4)
-    if pick != "baseline":
-        ax.scatter([dx[pick]], [gy[pick]], s=330, facecolors="none", edgecolors=INK, lw=1.8, zorder=5)
-        ax.annotate(f"frozen: λ = {pick.split('=')[1]}", (dx[pick], gy[pick]), xytext=(14, -18), textcoords="offset points", fontsize=11, fontweight="bold")
-    ax.set_xlim(-0.05 if target == "age" else -0.035, 0.004)
-    ax.set_xticks(np.arange(-0.05 if target == "age" else -0.03, 0.001, 0.01)); ax.xaxis.set_major_formatter(lambda v, _: f"{v:+.2f}" if abs(v) > 1e-9 else "0")
-    ax.text(-0.0105, ax.get_ylim()[0], "outside the\naccuracy limit ", ha="right", va="bottom", fontsize=10, color=MUTED)
-    groups = "30-59 vs >=60" if target == "age" else "Caucasian vs African-American"
-    verdict = "baseline kept" if pick == "baseline" else f"λ = {pick.split('=')[1]} frozen"
-    ax.set_title(f"{target.capitalize()}: {verdict}", loc="left"); ax.set_xlabel("balanced accuracy change vs baseline (validation)")
-    ax.set_ylabel(f"equalized-odds gap, {groups}")
-fig.legend(handles=[Line2D([], [], color=BLUE, marker="o", lw=2, ms=8, label="adversarial, λ labelled"),
-                    Line2D([], [], color=LIGHT, marker="o", ls="", mfc="none", ms=8, label="revised age adversaries (section 5b)"),
-                    Line2D([], [], color=MUTED, marker="s", ls="", ms=9, label="baseline MLP"),
-                    Line2D([], [], color=ORANGE, marker="D", ls="", ms=8, label="λ = 0 control (extra training only)")],
-           loc="upper center", ncol=4, bbox_to_anchor=(0.5, 1.0))
-fig.suptitle("Validation trade-off: lower is fairer, further left costs accuracy", y=1.07, fontsize=15, fontweight="bold")
-save(fig, "02_validation_tradeoff.png", "Mean over 5 seeds, validation set. Selection: smallest gap with balanced accuracy at most 0.01 and every selection-group recall at most 0.05 below the baseline.")
+    fa, fb = (json.loads((r / "frozen.json").read_text()) for r in (RES_A, RES_B))
+    sel = {"mlp": fa["selection"], "logreg": fb["models"]["logreg"]["selection"], "xgboost": fb["models"]["xgboost"]["selection"]}
+    return dict(val=both("val_grid.csv"), paired=both("test_paired.csv"), robust=both("robustness_splits.csv"),
+                fresh=both("fresh_audit_test.csv"), sel=sel)
 
-# ------------------------------------------------------------------ 3. test: paired differences
-ROWS = [("age eqodds_gap", "Age, 3 groups"), ("age (30-59 vs >=60) eqodds_gap", "Age, 30-59 vs >=60"),
-        ("race (Caucasian vs AfricanAmerican) eqodds_gap", "Race, Caucasian vs African-American"),
-        ("race eqodds_gap", "Race, 5 groups"), ("sex eqodds_gap", "Sex")]
-PAIRS = [("frozen − baseline", BLUE, "o", f"adversarial (λ = {LAM_RACE}) − baseline"),
-         ("frozen − control", AQUA, "^", f"adversarial (λ = {LAM_RACE}) − control"),
-         ("control − baseline", ORANGE, "D", "control − baseline")]
-p = paired[paired.target == "race"]
-fig, ax = plt.subplots(figsize=SIZE)
-for i, (comp, label) in enumerate(ROWS):
-    for j, (pair, color, marker, _) in enumerate(PAIRS):
-        r = p[(p.comparison == comp) & (p.pair == pair)].iloc[0]
-        y = len(ROWS) - 1 - i + (1 - j) * 0.22
-        excl = r.lo > 0 or r.hi < 0
-        ax.hlines(y, r.lo, r.hi, color=color, lw=3 if excl else 2)
-        ax.plot(r["diff"], y, marker, color=color, ms=9 if excl else 8, mec=INK if excl else color, mew=1.5 if excl else 1)
-        if excl:
-            ax.annotate(f"{r['diff']:+.3f}  [{r.lo:+.3f}, {r.hi:+.3f}]", (r.hi, y), xytext=(8, -4), textcoords="offset points",
-                        fontsize=10, fontweight="bold")
-ax.axvline(0, color=INK, lw=1.2)
-ax.set_yticks(range(len(ROWS))); ax.set_yticklabels([l for _, l in ROWS][::-1]); ax.grid(axis="y", visible=False)
-ax.set_xlabel("← gap smaller        change in equalized-odds gap on test (95 % patient-level bootstrap interval)        gap larger →")
-fig.legend(handles=[Line2D([], [], color=c, marker=mk, lw=2, ms=8, label=lab) for _, c, mk, lab in PAIRS],
-           loc="upper center", ncol=3, bbox_to_anchor=(0.5, 1.0))
-fig.suptitle(f"Test: the race adversary narrows no gap and widens the age gap", y=1.07, fontsize=15, fontweight="bold")
-save(fig, "03_test_paired_differences.png", "Race target, frozen λ chosen on validation. Five seeds, gap averaged over seeds in each of 1,000 patient resamples. "
-     "Labelled: intervals that exclude zero (2 of the 15 shown; not pre-specified, no multiplicity adjustment).")
 
-# ------------------------------------------------------------------ 4. test: recall and false alarms by age group
-AGES, NPOS = ["<30", "30-59", ">=60"], {"<30": 90, "30-59": 607, ">=60": 1503}
-MODELS = [("baseline", MUTED, "s", "baseline MLP"), ("control", ORANGE, "D", "λ = 0 control"),
-          (f"frozen ({FROZEN_RACE})", BLUE, "o", f"race adversary, λ = {LAM_RACE}")]
-t = test[test.target == "race"].groupby("role").mean(numeric_only=True)
-fig, axes = plt.subplots(1, 2, figsize=SIZE)
-for ax, (metric, title) in zip(axes, [("TPR", "Recall (readmissions flagged)"), ("FPR", "False-alarm rate")]):
-    x = np.arange(len(AGES))
-    for k, (role, color, marker, _) in enumerate(MODELS):
-        vals = [t.loc[role, f"{metric}_age_{a}"] for a in AGES]
-        ax.plot(x + (k - 1) * 0.18, vals, marker, color=color, ms=10, ls="")
-        if role.startswith("frozen") or role == "baseline":
-            right = role.startswith("frozen")
-            for xi, vi in zip(x + (k - 1) * 0.18, vals):
-                ax.annotate(f"{vi:.2f}", (xi, vi), xytext=(10 if right else -10, 0), textcoords="offset points",
-                            ha="left" if right else "right", va="center", fontsize=10)
-    ax.set_xticks(x); ax.set_xticklabels([f"{a}\nn+ = {NPOS[a]:,}" for a in AGES]); ax.grid(axis="x", visible=False)
-    ax.set_title(title, loc="left"); ax.set_ylim(0, 0.9 if metric == "TPR" else 0.3); ax.set_xlim(-0.65, len(AGES) - 0.35)
-fig.legend(handles=[Line2D([], [], color=c, marker=mk, ls="", ms=10, label=lab) for _, c, mk, lab in MODELS],
-           loc="upper center", ncol=3, bbox_to_anchor=(0.5, 1.0))
-fig.suptitle("Test by age group: the race adversary shifts recall toward under-30 and away from 60+", y=1.07, fontsize=15, fontweight="bold")
-save(fig, "04_test_rates_by_age.png", "Mean over 5 seeds, test set, top 20 % flagged. n+ = readmitted encounters in the group; under-30 recall rests on 90 of them, 57 from three repeat patients.")
+def per_split(d, col):
+    """Race-target model minus original model, one value per patient split (mean over the split's seeds)."""
+    r = d["robust"][d["robust"].target == "race"].groupby(["model", "role", "split_seed"])[col].mean()
+    return {m: (r.loc[(m, "frozen")] - r.loc[(m, "baseline")]).to_numpy() for m, _ in MODELS}
 
-# ------------------------------------------------------------------ 5. ten splits
-per = robust[robust.target == "race"].groupby(["role", "split_seed"]).mean(numeric_only=True)
-PANELS = [("sel_gap_race", "Race gap, Caucasian vs\nAfrican-American", "lower"), ("age_eqodds_gap", "Age gap, 3 groups", "lower"),
-          ("bal_acc", "Balanced accuracy", "higher"), ("AUROC", "AUROC", "higher")]
-fig, axes = plt.subplots(1, 4, figsize=SIZE)
-rng = np.random.default_rng(0)
-for ax, (col, title, better) in zip(axes, PANELS):
-    d = (per.loc["frozen", col] - per.loc["baseline", col]).to_numpy()
-    jitter = rng.uniform(-0.12, 0.12, len(d))
-    worse = (d > 0) if better == "lower" else (d < 0)
-    ax.scatter(jitter[~worse], d[~worse], s=60, color=BLUE, zorder=3)
-    ax.scatter(jitter[worse], d[worse], s=60, facecolors="white", edgecolors=BLUE, lw=1.8, zorder=3)
-    ax.axhline(0, color=INK, lw=1.2)
-    ax.hlines(d.mean(), -0.3, 0.3, color=INK, lw=2.5)
-    ax.set_xlim(-0.6, 0.6); ax.set_xticks([]); ax.grid(axis="x", visible=False)
-    ax.set_title(title, loc="center", fontsize=12)
-    ax.set_xlabel(f"worse in {int(worse.sum())} of {len(d)} splits", fontsize=11, color=INK)
-axes[0].set_ylabel(f"race adversary (λ = {LAM_RACE}) − baseline, per split")
-fig.legend(handles=[Line2D([], [], color=BLUE, marker="o", ls="", ms=8, label="better than baseline"),
-                    Line2D([], [], color=BLUE, marker="o", ls="", ms=8, mfc="white", mew=1.8, label="worse than baseline"),
-                    Line2D([], [], color=INK, lw=2.5, label="mean over splits")], loc="upper center", ncol=3, bbox_to_anchor=(0.5, 1.02))
-fig.suptitle("Ten patient-level splits: the accuracy cost and the age-gap increase repeat", y=1.09, fontsize=15, fontweight="bold")
-plt.tight_layout()
-save(fig, "05_robustness_ten_splits.png", "Each dot: one split, mean over seeds 0-2, test set of that split, no retuning. The splits overlap, so the spread is descriptive.")
 
-# ------------------------------------------------------------------ 6. fresh-adversary audit (validation)
-fig, axes = plt.subplots(1, 2, figsize=SIZE)
-for ax, target, chance in zip(axes, ["age", "race"], [1 / 3, 1 / 5]):
-    f = fresh[(fresh.target == target) & ~fresh.config.str.contains(",")].groupby("config", sort=False).mean(numeric_only=True)
-    lams = [c for c in f.index if c.startswith("lam=") and c != "lam=0"]
-    x = [float(c.split("=")[1]) for c in lams]
-    ax.plot(x, f.loc[lams, "own_adversary"], "-o", color=BLUE, lw=2, ms=8)
-    ax.plot(x, f.loc[lams, "fresh_adversary"], "-^", color=AQUA, lw=2, ms=9)
-    ax.axhline(f.loc["baseline", "fresh_adversary"], color=MUTED, lw=1.2)
-    ax.axhline(chance, color=MUTED, lw=1.5, ls=":")
-    ax.text(x[-1] * 1.3, f.loc["baseline", "fresh_adversary"], "fresh adversary\non the baseline", va="bottom", fontsize=10, color=MUTED)
-    ax.text(x[-1] * 1.3, chance, "chance", va="bottom", fontsize=10, color=MUTED)
-    ax.set_xscale("log"); ax.set_xticks(x); ax.set_xticklabels([f"{v:g}" for v in x]); ax.set_xlim(x[0] * 0.7, x[-1] * 4.5)
-    ax.set_title(f"Target: {target}", loc="left"); ax.set_xlabel("adversarial weight λ (log scale)")
-    ax.set_ylabel("balanced accuracy at recognising the group")
-fig.legend(handles=[Line2D([], [], color=BLUE, marker="o", lw=2, ms=8, label="adversary trained alongside the predictor"),
-                    Line2D([], [], color=AQUA, marker="^", lw=2, ms=9, label="fresh adversary trained after the fact")],
-           loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.0))
-fig.suptitle("Age: the predictor fools its own adversary, a fresh one still finds age", y=1.07, fontsize=15, fontweight="bold")
-save(fig, "06_fresh_adversary_audit.png", "Validation set, mean over 5 seeds. The adversary sees the score and the true label; race was near chance from the start.")
+def strip(ax, values, rows, lower_word, higher_word, avg_fmt, counts=True):
+    """One dot per split for each model, a black tick at the mean and, on the right, how many splits fell each way."""
+    rng = np.random.default_rng(0)
+    for m, v in values.items():
+        y = rows[m]
+        ax.scatter(v, y + rng.uniform(-0.14, 0.14, len(v)), s=62, color=BLUE, alpha=0.8, edgecolors="white", linewidths=0.8, zorder=3)
+        ax.vlines(v.mean(), y - 0.3, y + 0.3, color=INK, lw=2.6, zorder=4)
+        if counts:
+            k = int((v < 0).sum())
+            word, n = (lower_word, k) if k >= len(v) - k else (higher_word, len(v) - k)
+            ax.annotate(f"{word} in {n} of {len(v)}\naverage {avg_fmt(v.mean())}", (1.02, y), xycoords=("axes fraction", "data"),
+                        va="center", fontsize=12.5, color=INK, annotation_clip=False)
 
-# ------------------------------------------------------------------ 7. one method, four models (notebook 05b)
-RES_B = ROOT / "results" / "adversarial_logreg_xgboost"
-if (RES_B / "test_paired.csv").exists():
-    COMP = "race (Caucasian vs AfricanAmerican) eqodds_gap"
-    FOUR = [("logreg", "Logistic regression"), ("rf", "Random forest"), ("xgboost", "XGBoost"), ("mlp", "MLP")]
-    frozen_b = json.loads((RES_B / "frozen.json").read_text())
-    lam_of = {m: frozen_b["models"][m]["selection"]["race"]["frozen_config"].split("=")[1] for m in ("logreg", "xgboost")} | {"mlp": LAM_RACE}
-    pb = pd.read_csv(RES_B / "test_paired.csv")
-    pairs_all = pd.concat([pb, paired.assign(model="mlp")], ignore_index=True)
-    pairs_all = pairs_all[(pairs_all.target == "race") & (pairs_all.comparison == COMP) & (pairs_all.pair == "frozen − baseline")].set_index("model")
-    rb = pd.read_csv(RES_B / "robustness_splits.csv")
-    rob_all = pd.concat([rb, robust.assign(model="mlp")], ignore_index=True)
-    rob_all = rob_all[rob_all.target == "race"].groupby(["model", "role", "split_seed"]).sel_gap_race.mean()
-    fig, axes = plt.subplots(1, 2, figsize=SIZE, sharey=True, gridspec_kw=dict(wspace=0.08))
-    y = {m: len(FOUR) - 1 - i for i, (m, _) in enumerate(FOUR)}
+
+# ------------------------------------------------------------------------------------------------------------ 1
+# Notebook 02, cells 14 and 17 (test set, seed 0): recall per group with a 95 % patient-level bootstrap interval,
+# models in the order logistic regression, random forest, XGBoost, MLP.
+NB02 = {
+    "Age": [("Under 30", 90, [(0.689, 0.39, 0.83), (0.767, 0.57, 0.87), (0.733, 0.47, 0.86), (0.722, 0.48, 0.85)]),
+            ("30–59", 607, [(0.346, 0.30, 0.39), (0.405, 0.35, 0.45), (0.374, 0.33, 0.42), (0.418, 0.37, 0.46)]),
+            ("60 and over", 1503, [(0.395, 0.36, 0.42), (0.383, 0.35, 0.41), (0.387, 0.36, 0.42), (0.386, 0.35, 0.42)])],
+    "Race": [("Caucasian", 1680, [(0.400, 0.37, 0.44), (0.404, 0.37, 0.44), (0.397, 0.37, 0.43), (0.405, 0.37, 0.44)]),
+             ("African-American", 446, [(0.370, 0.31, 0.43), (0.413, 0.35, 0.47), (0.408, 0.35, 0.46), (0.419, 0.36, 0.47)]),
+             ("Hispanic", 35, [(0.371, 0.22, 0.54), (0.314, 0.14, 0.51), (0.343, 0.16, 0.53), (0.343, 0.16, 0.53)]),
+             ("Asian", 16, [(0.312, 0.07, 0.58), (0.312, 0.09, 0.50), (0.250, 0.04, 0.47), (0.438, 0.12, 0.70)]),
+             ("Other", 23, [(0.435, 0.25, 0.62), (0.522, 0.25, 0.75), (0.391, 0.15, 0.61), (0.565, 0.26, 0.80)])]}
+
+
+def who_gets_caught(d):
+    fig, axes = plt.subplots(2, 1, figsize=(12, 9.2), gridspec_kw=dict(height_ratios=[3, 5], hspace=0.42), sharex=True)
+    heads = {"Age": "Age: under-30 readmissions are caught about twice as often",
+             "Race": "Race: the two large groups are about equal; the small groups are too uncertain to tell"}
+    offsets = [0.27, 0.09, -0.09, -0.27]
+    for ax, (attr, groups) in zip(axes, NB02.items()):
+        for i, (name, npos, rows) in enumerate(groups):
+            y = len(groups) - 1 - i
+            for off, (r, lo, hi) in zip(offsets, rows):
+                ax.hlines(y + off, lo * PTS, hi * PTS, color=BLUE, lw=2.2, alpha=0.75)
+                ax.plot(r * PTS, y + off, "o", color=BLUE, ms=6)
+            lo_r, hi_r = (f"{v * PTS:.0f}" for v in (min(r for r, _, _ in rows), max(r for r, _, _ in rows)))
+            ax.text(max(hi for _, _, hi in rows) * PTS + 2, y, f"{lo_r} %" if lo_r == hi_r else f"{lo_r}–{hi_r} %", va="center", fontsize=13)
+        ax.set_yticks(range(len(groups)))
+        ax.set_yticklabels([f"{n}\n{p:,} readmissions" for n, p, _ in groups][::-1], fontsize=13)
+        ax.set_ylim(-0.55, len(groups) - 0.45); ax.grid(axis="y", visible=False)
+        ax.set_title(heads[attr], fontsize=15)
+    axes[1].set_xlim(0, 100); axes[1].set_xticks(range(0, 101, 20))
+    axes[1].xaxis.set_major_formatter(lambda v, _: f"{v:.0f} %")
+    axes[1].set_xlabel("share of the group's readmissions that the model flags")
+    frame(fig, "Who the original models catch",
+          "Share of each group's readmissions that a model flags as high risk (the top 20 % of risk scores). Each group "
+          "shows four lines, one per model: the dot is the estimate and the line its 95 % range. A long line means too "
+          "few patients to be sure.",
+          "Notebook 02, test set, seed 0. Lines in each group, top to bottom: logistic regression, random forest, XGBoost, "
+          "MLP. Shuffling the group labels never produces the age gap (p < 0.001 for every model) but often produces the "
+          "race gap over five groups (p = 0.43–0.82). 57 of the 90 under-30 readmissions come from three patients.")
+    return fig
+
+
+# ------------------------------------------------------------------------------------------------------------ 2
+def score_reveals_group(d):
+    f = d["fresh"][d["fresh"].config == "baseline"].groupby(["target", "model"]).fresh_adversary.mean()
+    for (t, m), want in {("race", "logreg"): 0.222, ("race", "xgboost"): 0.226, ("race", "mlp"): 0.228,
+                         ("age", "logreg"): 0.460, ("age", "xgboost"): 0.482}.items():
+        check(f"fresh adversary, {t}, {m}", f.loc[(t, m)], want, 0.0006)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5.6), sharey=True, gridspec_kw=dict(wspace=0.12))
+    heads = {"race": "Race: barely better than a blind guess", "age": "Age: well above a blind guess"}
+    for ax, (target, chance) in zip(axes, [("race", 1 / 5), ("age", 1 / 3)]):
+        for i, (m, name) in enumerate(MODELS):
+            y, v = len(MODELS) - 1 - i, f.loc[(target, m)]
+            ax.barh(y, chance * PTS, height=0.55, color=GREY)
+            ax.barh(y, (v - chance) * PTS, left=chance * PTS, height=0.55, color=BLUE)
+            ax.text(v * PTS + 1, y, f"{v * PTS:.0f} %  (+{(v - chance) * PTS:.0f} points)", va="center", fontsize=13)
+        ax.axvline(chance * PTS, color=INK, lw=1.3, ls="--")
+        ax.text(chance * PTS + 1, len(MODELS) - 0.45, f"blind guess: {chance * PTS:.0f} %", ha="left", va="bottom", fontsize=12, color=MUTED)
+        ax.set_xlim(0, 70); ax.xaxis.set_major_formatter(lambda v, _: f"{v:.0f} %")
+        ax.set_ylim(-0.6, len(MODELS) - 0.1); ax.grid(axis="y", visible=False)
+        ax.set_title(heads[target], fontsize=15); ax.set_xlabel("correct guesses (balanced over the groups)")
+    axes[0].set_yticks(range(len(MODELS))); axes[0].set_yticklabels([n for _, n in MODELS][::-1])
+    frame(fig, "The risk score gives away age, but almost nothing about race",
+          "A second model learns to guess each patient's group from the original model's risk score and the true "
+          "outcome. Grey: what a blind guess gets. Blue: the extra the score gives away. Little to give away means "
+          "little for the fix to remove.",
+          "Test set, original models, mean over five seeds (notebooks 05 and 05b, section 8). Correct guesses are "
+          "averaged over the groups, so a blind guess scores 1 in 5 for race and 1 in 3 for age. Age is a model input; "
+          "race is not. The random forest has no adversarial version and was not audited.", bottom_in=1.4)
+    return fig
+
+
+# ------------------------------------------------------------------------------------------------------------ 3
+def age_tradeoff(d):
+    fig, axes = plt.subplots(1, 3, figsize=(13, 6), sharey=True, gridspec_kw=dict(wspace=0.1))
+    for ax, (m, name) in zip(axes, MODELS):
+        v = d["val"][(d["val"].model == m) & (d["val"].target == "age")]
+        bad = v.collapsed.astype(bool) | (v.share_flagged < 0.15) | (v.share_flagged > 0.25)   # notebook rule: excluded configs
+        flags = bad.groupby(v.config).any()
+        mean = v.groupby("config", sort=False).mean(numeric_only=True)
+        s = d["sel"][m]["age"]; lim = s["limits"]; base = mean.loc["baseline"]
+        ok = (mean.bal_acc >= base.bal_acc - lim["max_bal_acc_drop"] - 1e-12) & (mean.AUROC > 0.5) & ~flags.reindex(mean.index)
+        for c in s["limit_recall_columns"]:
+            ok &= mean[c] >= base[c] - lim["max_recall_drop"] - 1e-12
+        cand = [c for c in mean.index if c not in ("baseline", "lam=0")]
+        allowed = [c for c in cand if ok[c]]
+        if len(cand) != s["n_configs"] or len(allowed) != s["n_within_limits"]:
+            raise AssertionError(f"{m}: {len(cand)} settings, {len(allowed)} allowed; frozen.json says {s['n_configs']} and {s['n_within_limits']}")
+        if not (mean.loc[allowed, "sel_gap_age"] > base.sel_gap_age).all():
+            raise AssertionError(f"{m}: an allowed setting has a smaller age gap than the original model")
+        x = (mean.bal_acc - base.bal_acc) * PTS
+        y = mean.sel_gap_age * PTS
+        left = min(x[cand].min() - 0.4, -2.5)
+        ax.axvspan(left, -lim["max_bal_acc_drop"] * PTS, color=BAND, zorder=0)
+        if m == MODELS[0][0]:
+            ax.text(left + 0.15, 0.97, "grey area: loses more\nthan 1 point of accuracy", transform=ax.get_xaxis_transform(), va="top", fontsize=11.5, color=MUTED)
+        ax.axhline(base.sel_gap_age * PTS, color=INK, lw=1.5, zorder=2)
+        ax.text(0.3, base.sel_gap_age * PTS, "original\nmodel", va="center", ha="left", fontsize=11.5, color=INK)
+        out = [c for c in cand if not ok[c]]
+        ax.scatter(x[out], y[out], s=55, facecolors="white", edgecolors=MUTED, lw=1.4, zorder=3)
+        ax.scatter(x[allowed], y[allowed], s=70, color=BLUE, edgecolors="white", lw=0.8, zorder=4)
+        ax.set_xlim(left, 1.6); ax.grid(axis="x", visible=False)
+        ax.xaxis.set_major_formatter(lambda t, _: num(t, "+.0f") if abs(t) > 1e-9 else "0")
+        ax.set_title(name, fontsize=15, pad=26)
+        ax.text(0, 1.02, f"{len(allowed)} of {len(cand)} allowed, all above the line", transform=ax.transAxes, fontsize=12.5, color=MUTED)
+        ax.set_xlabel("accuracy change (points)")
+    axes[0].set_ylabel("age gap, 30–59 vs 60+ (points)")
+    axes[0].yaxis.set_major_formatter(lambda t, _: f"{t:.0f}")
+    frame(fig, "Age: every allowed setting made the gap wider",
+          "Each dot is one setting of the fix tried on the validation set. Filled dots stay within the limits; hollow "
+          "dots break one. The black line is the original model's gap, so a dot above it means a wider gap.",
+          "Validation set, mean over five seeds; 21 settings per model (three adversaries, seven strengths). Limits: "
+          "balanced accuracy at most 1 point lower, and no large group's catch rate more than 5 points lower; a hollow "
+          "dot in the white area broke the second limit. No allowed setting beat the original, so every model keeps its "
+          "original version for age. Gap = the larger of the catch-rate gap and the false-alarm gap; 1 point = 0.01.",
+          bottom_in=1.45)
+    return fig
+
+
+# ------------------------------------------------------------------------------------------------------------ 4
+def race_result(d, size=(13, 6.2)):
+    p = d["paired"]
+    p = p[(p.target == "race") & (p.comparison == RACE_PAIR) & (p.pair == "frozen − baseline")].set_index("model")
+    for m, want in {"logreg": (-0.018, -0.034, 0.026), "xgboost": (-0.001, -0.008, 0.007), "mlp": (-0.0045, -0.027, 0.023)}.items():
+        for col, w in zip(["diff", "lo", "hi"], want):
+            check(f"race change, {m}, {col}", p.loc[m, col], w, 0.0006)
+    splits = per_split(d, "sel_gap_race")
+    for m, want, k in [("logreg", -0.002, 6), ("xgboost", -0.001, None), ("mlp", -0.0025, 6)]:
+        check(f"race change over splits, {m}", splits[m].mean(), want, 0.0006)
+        if k is not None and int((splits[m] < 0).sum()) != k:
+            raise AssertionError(f"{m}: smaller in {(splits[m] < 0).sum()} of 10 splits, the Findings say {k}")
+    rows = {"logreg": 3, "rf": 2, "xgboost": 1, "mlp": 0}
+    fig, axes = plt.subplots(1, 2, figsize=size, sharey=True, gridspec_kw=dict(wspace=0.14))
     for ax, panel in zip(axes, ["test", "splits"]):
-        for m, name in FOUR:
-            if m == "rf":
-                ax.text(0, y[m], "not applicable: not trained by gradients", ha="center", va="center", fontsize=11, color=MUTED,
-                        bbox=dict(fc="white", ec="none", pad=2), zorder=4)
-                continue
-            if panel == "test":
-                r = pairs_all.loc[m]; mid, lo, hi = r["diff"], r.lo, r.hi
-                label = f"{mid:+.3f}  [{lo:+.3f}, {hi:+.3f}]"
-            else:
-                d = (rob_all.loc[(m, "frozen")] - rob_all.loc[(m, "baseline")]).to_numpy()
-                mid, sd = d.mean(), d.std(ddof=1); lo, hi = mid - sd, mid + sd
-                label = f"{mid:+.4f} ± {sd:.4f}, lower in {int((d < 0).sum())} of {len(d)}"
-            ax.hlines(y[m], lo, hi, color=BLUE, lw=2.5)
-            ax.plot(mid, y[m], "o", color=BLUE, ms=10)
-            ax.annotate(label, (mid, y[m]), xytext=(0, 12), textcoords="offset points", ha="center", fontsize=10, color=INK,
-                        bbox=dict(fc="white", ec="none", pad=1), zorder=4)
-        ax.axvline(0, color=INK, lw=1.2)
-        ax.set_xlim(-0.045, 0.045); ax.grid(axis="y", visible=False)
-        ax.xaxis.set_major_formatter(lambda v, _: f"{v:+.2f}" if abs(v) > 1e-9 else "0")
-        ax.set_title("Test split: 95 % patient-level bootstrap interval" if panel == "test" else "Ten splits: mean ± std of the per-split difference",
-                     loc="left", fontsize=12)
-        ax.set_xlabel("← gap smaller      adversarial − baseline      gap larger →")
-    axes[0].set_yticks(list(y.values())); axes[0].set_yticklabels([f"{n}\n(λ = {lam_of[m]})" if m in lam_of else n for m, n in FOUR])
-    axes[0].set_ylim(-0.6, len(FOUR) - 0.4)
-    fig.suptitle("One method, four models: no measurable narrowing of the race gap", y=1.02, fontsize=15, fontweight="bold")
-    save(fig, "07_four_models_race_gap.png", "Equalized-odds gap between Caucasian and African-American patients, the pre-specified comparison; λ frozen on validation per model "
-         "(notebooks 05 and 05b). Test split: five seeds, 1,000 patient resamples. Ten splits: seeds 0-2 per split; the splits overlap. "
-         "Age target: no adversarial configuration was frozen for any model, so the baseline is kept.")
+        ax.text(0, rows["rf"], "not applicable: not trained by gradients", ha="center", va="center", fontsize=12.5, color=MUTED,
+                bbox=dict(fc=plt.rcParams["axes.facecolor"], ec="none", pad=2), zorder=5)
+        if panel == "test":
+            for m, _ in MODELS:
+                mid, lo, hi = (p.loc[m, c] * PTS for c in ["diff", "lo", "hi"])
+                ax.hlines(rows[m], lo, hi, color=BLUE, lw=3)
+                ax.plot(mid, rows[m], "o", color=BLUE, ms=11)
+                ax.annotate(f"{num(mid)}  [{num(lo)}, {num(hi)}]", (max(mid, -1.5), rows[m]), xytext=(0, 13), textcoords="offset points",
+                            ha="center", fontsize=13, bbox=dict(fc=plt.rcParams["axes.facecolor"], ec="none", pad=1), zorder=5)
+            ax.set_title("On our test set\ndot: estimate · line: 95 % range", fontsize=14.5)
+        else:
+            strip(ax, {m: splits[m] * PTS for m, _ in MODELS}, rows, "smaller", "larger", lambda v: num(v))
+            ax.set_title("Repeated on 10 different patient splits\ndot: one split · black tick: average", fontsize=14.5)
+        ax.axvline(0, color=INK, lw=1.4)
+        ax.set_xlim(-4.5, 4.5); ax.set_xticks([-4, -2, 0, 2, 4]); ax.grid(axis="y", visible=False)
+        ax.xaxis.set_major_formatter(lambda t, _: num(t, "+.0f") if abs(t) > 1e-9 else "0")
+        ax.set_xlabel("← fairer     change, points     less fair →", fontsize=13)
+    axes[0].set_yticks(list(rows.values())); axes[0].set_yticklabels(["Logistic regression", "Random forest", "XGBoost", "MLP"])
+    axes[0].set_ylim(-0.6, 3.6)
+    frame(fig, "Race: the fix made no measurable difference for any model",
+          "Change in the gap between Caucasian and African-American patients after the fix (fixed model minus original). "
+          "A range that crosses zero, or dots on both sides of it, means no measurable change.",
+          "Gap = the larger of the catch-rate gap and the false-alarm gap, top 20 % flagged. Strength of the fix chosen "
+          "on validation before the test: λ = 0.3 (logistic regression), 0.1 (XGBoost), 3 (MLP). Test set: five seeds, "
+          "1,000 patient resamples. Splits: three seeds each, no retuning; the splits share patients, and split 0 uses "
+          "three seeds, so its dot differs slightly from the left panel. 1 point = 0.01.", right=0.86, bottom_in=1.45)
+    return fig
+
+
+# ------------------------------------------------------------------------------------------------------------ 5
+def accuracy_cost(d):
+    splits = per_split(d, "AUROC")
+    for m, want in {"logreg": -0.0018, "xgboost": -0.0012, "mlp": -0.0095}.items():
+        check(f"AUROC change over splits, {m}", splits[m].mean(), want, 0.0002)
+        if not (splits[m] < 0).all():
+            raise AssertionError(f"{m}: AUROC is not lower in every split")
+    rows = {m: len(MODELS) - 1 - i for i, (m, _) in enumerate(MODELS)}
+    fig, ax = plt.subplots(figsize=(12, 5.2))
+    strip(ax, splits, rows, "lower", "higher", lambda v: num(v, "+.4f"))
+    ax.axvline(0, color=INK, lw=1.4)
+    ax.set_xlim(-0.016, 0.004); ax.set_xticks([-0.015, -0.010, -0.005, 0]); ax.grid(axis="y", visible=False)
+    ax.xaxis.set_major_formatter(lambda t, _: num(t, "+.3f") if abs(t) > 1e-9 else "0")
+    ax.set_yticks(list(rows.values())); ax.set_yticklabels([n for _, n in MODELS]); ax.set_ylim(-0.6, len(MODELS) - 0.4)
+    ax.set_xlabel("← worse     change in AUROC     better →", fontsize=13)
+    frame(fig, "The cost: ranking quality (AUROC) fell slightly in every split",
+          "Change in AUROC after the race fix, one dot per patient split. Below zero means the fixed model ranks "
+          "patients slightly worse. For scale, the original models score 0.66–0.68.",
+          "Ten patient-level splits, three seeds each, no retuning; the splits share patients, so the spread is "
+          "descriptive. Balanced accuracy at the top-20 % cut-off was unchanged for logistic regression and XGBoost "
+          "(+0.0003 on average) and fell for the MLP (−0.005).", right=0.84)
+    return fig
+
+
+# ------------------------------------------------------------------------------------------------------------ 6
+def side_effect_age(d):
+    splits = per_split(d, "sel_gap_age")
+    check("age gap over splits, logreg", splits["logreg"].mean(), -0.0195, 0.0002)
+    check("age gap over splits, mlp", splits["mlp"].mean(), 0.023, 0.001)
+    if int((splits["logreg"] < 0).sum()) != 10 or int((splits["mlp"] > 0).sum()) != 8:
+        raise AssertionError("split counts differ from the Findings (logistic regression 10 of 10 smaller, MLP 8 of 10 larger)")
+    rows = {m: len(MODELS) - 1 - i for i, (m, _) in enumerate(MODELS)}
+    fig, ax = plt.subplots(figsize=(12, 5.2))
+    strip(ax, {m: v * PTS for m, v in splits.items()}, rows, "smaller", "larger", lambda v: num(v))
+    ax.axvline(0, color=INK, lw=1.4)
+    ax.set_xlim(-6, 6); ax.grid(axis="y", visible=False)
+    ax.xaxis.set_major_formatter(lambda t, _: num(t, "+.0f") if abs(t) > 1e-9 else "0")
+    ax.set_yticks(list(rows.values())); ax.set_yticklabels([n for _, n in MODELS]); ax.set_ylim(-0.6, len(MODELS) - 0.4)
+    ax.set_xlabel("← age gap smaller     change, points     age gap larger →", fontsize=13)
+    frame(fig, "Unplanned: the race fix also moved the age gap, in opposite directions",
+          "Change in the gap between ages 30–59 and 60+ after the race fix, one dot per patient split. This was "
+          "not a planned test: it was noticed after the test set was read.",
+          "One of 42 comparisons in notebook 05b and 28 in notebook 05, with no correction for multiple comparisons. "
+          "No mechanism was found: the fix removed almost no race information. Three seeds per split; the splits share "
+          "patients. Gap = the larger of the catch-rate gap and the false-alarm gap; 1 point = 0.01.", right=0.84)
+    return fig
+
+
+CHARTS = [("01_who_gets_caught.png", who_gets_caught), ("02_what_the_score_reveals.png", score_reveals_group),
+          ("03_age_every_allowed_setting_wider.png", age_tradeoff), ("04_race_no_measurable_change.png", race_result),
+          ("05_cost_auroc.png", accuracy_cost), ("06_unplanned_age_side_effect.png", side_effect_age)]
+
+
+def main():
+    style()
+    d = load()
+    for name, make in CHARTS:
+        save(make(d), name)
+
+
+if __name__ == "__main__":
+    main()
