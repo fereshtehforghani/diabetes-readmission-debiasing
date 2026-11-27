@@ -1,7 +1,8 @@
 """Slide charts for the baseline and adversarial-debiasing results.
 
-Reads the files notebook 05 writes to results/adversarial/ and the baseline gap table printed by notebook 02
-(copied below), and writes six PNGs to figures/slides/. Run from the project root:
+Reads the files notebook 05 writes to results/adversarial/, the baseline gap table printed by notebook 02
+(copied below) and, for chart 7, notebook 05b's results/adversarial_logreg_xgboost/. Writes seven PNGs to
+figures/slides/ (six if notebook 05b has not been run). Run from the project root:
 
     python report/adversarial_charts.py
 """
@@ -208,3 +209,48 @@ fig.legend(handles=[Line2D([], [], color=BLUE, marker="o", lw=2, ms=8, label="ad
            loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.0))
 fig.suptitle("Age: the predictor fools its own adversary, a fresh one still finds age", y=1.07, fontsize=15, fontweight="bold")
 save(fig, "06_fresh_adversary_audit.png", "Validation set, mean over 5 seeds. The adversary sees the score and the true label; race was near chance from the start.")
+
+# ------------------------------------------------------------------ 7. one method, four models (notebook 05b)
+RES_B = ROOT / "results" / "adversarial_logreg_xgboost"
+if (RES_B / "test_paired.csv").exists():
+    COMP = "race (Caucasian vs AfricanAmerican) eqodds_gap"
+    FOUR = [("logreg", "Logistic regression"), ("rf", "Random forest"), ("xgboost", "XGBoost"), ("mlp", "MLP")]
+    frozen_b = json.loads((RES_B / "frozen.json").read_text())
+    lam_of = {m: frozen_b["models"][m]["selection"]["race"]["frozen_config"].split("=")[1] for m in ("logreg", "xgboost")} | {"mlp": LAM_RACE}
+    pb = pd.read_csv(RES_B / "test_paired.csv")
+    pairs_all = pd.concat([pb, paired.assign(model="mlp")], ignore_index=True)
+    pairs_all = pairs_all[(pairs_all.target == "race") & (pairs_all.comparison == COMP) & (pairs_all.pair == "frozen − baseline")].set_index("model")
+    rb = pd.read_csv(RES_B / "robustness_splits.csv")
+    rob_all = pd.concat([rb, robust.assign(model="mlp")], ignore_index=True)
+    rob_all = rob_all[rob_all.target == "race"].groupby(["model", "role", "split_seed"]).sel_gap_race.mean()
+    fig, axes = plt.subplots(1, 2, figsize=SIZE, sharey=True, gridspec_kw=dict(wspace=0.08))
+    y = {m: len(FOUR) - 1 - i for i, (m, _) in enumerate(FOUR)}
+    for ax, panel in zip(axes, ["test", "splits"]):
+        for m, name in FOUR:
+            if m == "rf":
+                ax.text(0, y[m], "not applicable: not trained by gradients", ha="center", va="center", fontsize=11, color=MUTED,
+                        bbox=dict(fc="white", ec="none", pad=2), zorder=4)
+                continue
+            if panel == "test":
+                r = pairs_all.loc[m]; mid, lo, hi = r["diff"], r.lo, r.hi
+                label = f"{mid:+.3f}  [{lo:+.3f}, {hi:+.3f}]"
+            else:
+                d = (rob_all.loc[(m, "frozen")] - rob_all.loc[(m, "baseline")]).to_numpy()
+                mid, sd = d.mean(), d.std(ddof=1); lo, hi = mid - sd, mid + sd
+                label = f"{mid:+.4f} ± {sd:.4f}, lower in {int((d < 0).sum())} of {len(d)}"
+            ax.hlines(y[m], lo, hi, color=BLUE, lw=2.5)
+            ax.plot(mid, y[m], "o", color=BLUE, ms=10)
+            ax.annotate(label, (mid, y[m]), xytext=(0, 12), textcoords="offset points", ha="center", fontsize=10, color=INK,
+                        bbox=dict(fc="white", ec="none", pad=1), zorder=4)
+        ax.axvline(0, color=INK, lw=1.2)
+        ax.set_xlim(-0.045, 0.045); ax.grid(axis="y", visible=False)
+        ax.xaxis.set_major_formatter(lambda v, _: f"{v:+.2f}" if abs(v) > 1e-9 else "0")
+        ax.set_title("Test split: 95 % patient-level bootstrap interval" if panel == "test" else "Ten splits: mean ± std of the per-split difference",
+                     loc="left", fontsize=12)
+        ax.set_xlabel("← gap smaller      adversarial − baseline      gap larger →")
+    axes[0].set_yticks(list(y.values())); axes[0].set_yticklabels([f"{n}\n(λ = {lam_of[m]})" if m in lam_of else n for m, n in FOUR])
+    axes[0].set_ylim(-0.6, len(FOUR) - 0.4)
+    fig.suptitle("One method, four models: no measurable narrowing of the race gap", y=1.02, fontsize=15, fontweight="bold")
+    save(fig, "07_four_models_race_gap.png", "Equalized-odds gap between Caucasian and African-American patients, the pre-specified comparison; λ frozen on validation per model "
+         "(notebooks 05 and 05b). Test split: five seeds, 1,000 patient resamples. Ten splits: seeds 0-2 per split; the splits overlap. "
+         "Age target: no adversarial configuration was frozen for any model, so the baseline is kept.")
