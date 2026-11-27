@@ -2,7 +2,7 @@
 
 EECS 6320 (Fairness and Biases) group project — Ngoc Dang Khoa Bui, Mohammad Amin Karami, Komeil Yahyazadeh, Fereshteh Forghani.
 
-We compare four debiasing methods (reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing) for 30-day readmission prediction among diabetic patients on the UCI *Diabetes 130-US Hospitals* dataset. The repository so far covers the data audit, four baseline models and their bias analysis across race and age (stage 1), and the first debiasing method, adversarial debiasing (notebook 05).
+We compare four debiasing methods (reweighting, Just Train Twice, adversarial debiasing, equalized-odds post-processing) for 30-day readmission prediction among diabetic patients on the UCI *Diabetes 130-US Hospitals* dataset. The repository so far covers the data audit, four baseline models and their bias analysis across race and age (stage 1), and the first debiasing method, adversarial debiasing: on the MLP (notebook 05), and on logistic regression and XGBoost (notebook 05b).
 
 ## Layout
 
@@ -12,7 +12,8 @@ Project/
 ├── notebooks/
 │   ├── 01_setup_and_data_audit.ipynb            data audit by race, age and sex
 │   ├── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
-│   └── 05_adversarial_debiasing.ipynb            adversarial debiasing against the MLP: λ sweep, selection, test, ten-split robustness
+│   ├── 05_adversarial_debiasing.ipynb            adversarial debiasing against the MLP: λ sweep, selection, test, ten-split robustness
+│   └── 05b_adversarial_logreg_xgboost.ipynb      the same method on logistic regression and XGBoost, and a four-model summary
 ├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
 ├── report/adversarial_charts.py makes figures/slides/ from notebook 02's gap table and results/adversarial/
@@ -26,6 +27,8 @@ Project/
 `02_baselines_eo_gap_race_and_age.ipynb` is self-contained: it reads `data/raw/`, does the preprocessing and the patient-level split, trains the models, and writes its tables to `results/eo_gap_race_age/` and its figure to `figures/baselines_eo_gap_race_age.png`.
 
 `05_adversarial_debiasing.ipynb` uses `src/common.py` and writes to `results/adversarial/` and `figures/adversarial_*.png`. It takes about 25 minutes on CPU (two PyTorch threads), most of it the λ sweep and the ten-split robustness check. Its test sections run only when `RUN_TEST = True` is set in the setup cell. Numbers differ slightly between CPUs, so a rerun on another machine can freeze a different configuration. The committed outputs come from a cloud workstation. On another machine the stage-C check at the end of section 4 can stop the notebook by design; section 1 explains what to change. The comparison notebook should use the result files of the committed run rather than a rerun.
+
+`05b_adversarial_logreg_xgboost.ipynb` uses `src/common.py`, writes to `results/adversarial_logreg_xgboost/` and `figures/adversarial_logreg_xgboost_*.png`, and reads notebook 05's `results/adversarial/` for the four-model summary in section 10. Run notebook 05 first. The full run takes about 2 h 25 min on a cloud workstation with 8 vCPUs (two PyTorch threads, four XGBoost threads); the sections up to the freeze take about 2 h 15 min, most of it the XGBoost sweep. As in notebook 05, the test sections run only when `RUN_TEST = True`. Numbers differ slightly between CPUs, and the stage-C check in section 4 stops the notebook if the control rule picks a different setting. To check the code path quickly, set `NB05B_SMOKE=1`. This runs a reduced grid, uses validation in place of test, and writes to `..._smoke` paths. Its numbers are not results.
 
 ## Setup
 
@@ -66,7 +69,7 @@ The baseline notebook takes about one minute.
 
 ## Shared module
 
-`src/common.py` holds notebook 02's preprocessing, split, logistic regression and MLP, and the evaluation every method notebook uses: `evaluate` (overall and per-group metrics with recall, false-alarm and equalized-odds gaps), `select` (the validation selection rule), `Bootstrap` (patient-level intervals and paired differences) and `permutation_test`. Notebook 02 is unchanged.
+`src/common.py` holds notebook 02's preprocessing, split and four baselines (`fit_logreg`, `fit_rf`, `fit_xgb`, `fit_mlp`), and the evaluation every method notebook uses: `evaluate` (overall and per-group metrics with recall, false-alarm and equalized-odds gaps), `select` (the validation selection rule), `Bootstrap` (patient-level intervals and paired differences) and `permutation_test`. Notebook 02 is unchanged.
 
 ```python
 import sys, pathlib
@@ -115,5 +118,5 @@ Test set: 19,545 encounters, 2,200 positives. Mean ± std over five seeds.
 - [x] Data audit (`notebooks/01_setup_and_data_audit.ipynb`)
 - [x] Preprocessing, patient-level split, four baselines and bias analysis (`notebooks/02_baselines_eo_gap_race_and_age.ipynb`)
 - [x] One-page baseline report (`report/baseline_report.tex`)
-- [x] Adversarial debiasing (`notebooks/05_adversarial_debiasing.ipynb`)
+- [x] Adversarial debiasing (`notebooks/05_adversarial_debiasing.ipynb`; logistic regression and XGBoost in `notebooks/05b_adversarial_logreg_xgboost.ipynb`)
 - [ ] Debiasing methods: reweighting, Just Train Twice, equalized-odds post-processing
