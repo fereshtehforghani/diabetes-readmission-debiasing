@@ -69,7 +69,7 @@ The baseline notebook takes about one minute.
 
 ## Shared module
 
-`src/common.py` holds notebook 02's preprocessing, split and four baselines (`fit_logreg`, `fit_rf`, `fit_xgb`, `fit_mlp`), and the evaluation every method notebook uses: `evaluate` (overall and per-group metrics with recall, false-alarm and equalized-odds gaps), `select` (the validation selection rule), `Bootstrap` (patient-level intervals and paired differences) and `permutation_test`. Notebook 02 is unchanged.
+`src/common.py` holds notebook 02's preprocessing, split and four baselines (`fit_logreg`, `fit_rf`, `fit_xgb`, `fit_mlp`), and the evaluation every method notebook uses: `evaluate` (overall and per-group metrics with recall, false-alarm and equalized-odds gaps), `select` (the validation selection rule), `Bootstrap` (patient-level intervals and paired differences) and `permutation_test`. Notebook 02 has since moved to a balanced split that this module does not have yet; see *Balanced split* below.
 
 ```python
 import sys, pathlib
@@ -92,25 +92,46 @@ To check that a machine reproduces notebook 02, run `python -m src.common` from 
 | Sensitive attributes | race: Caucasian, AfricanAmerican, Hispanic, Asian, Other · age: `<30`, `30-59`, `>=60` |
 | Exclusions | `discharge_disposition_id` ∈ {11, 13, 14, 19, 20, 21} (death/hospice); 3 rows with unknown sex; 2,273 rows with missing race → 97,108 encounters, 68,166 patients |
 | Dropped columns | `encounter_id`, `patient_nbr`, `weight`, `payer_code`, `medical_specialty` |
-| Features | 133 after encoding; ICD-9 codes grouped into 9 categories; race is never a model input |
-| Split | 70 / 10 / 20 by `patient_nbr`, stratified by race, fixed (`SPLIT_SEED = 0`) |
+| Features | 136 after encoding; ICD-9 codes grouped into 9 categories; race is never a model input |
+| Split | 70 / 10 / 20 by `patient_nbr`, balanced so that every race and age group has the same share and the same readmission rate in the three sets; fixed (`SPLIT_SEED = 0`). See *Balanced split* below |
 | Seeds | 0–4 for model training; results are mean ± std |
 | Operating point | a patient is flagged when the score is in the top 20 % (threshold from the validation set); a 0.5 threshold flags under 0.5 % of patients |
 | Bias metric | equal-opportunity (EO) gap = max − min TPR over the groups, with a permutation test of the group labels |
 
+## Balanced split (notebook 02, updated Nov 27)
+
+Notebook 02 used to split patients 70 / 10 / 20 stratified by race only. That kept the group sizes equal across the sets but not the outcomes: the readmission rate of patients under 30 was 9.5 % in train, 11.7 % in validation and 16.2 % in test (three patients with 57 readmissions all fell into the test set), and the validation set had 1 Asian and 10 Hispanic readmissions.
+
+Notebook 02 now balances the split on race, age group and readmission (`split_patients_balanced` in its data cell): patients are grouped by race × age group, sorted by their number of readmissions and handed out in random blocks of 7 train / 1 validation / 2 test; of 300 such random draws the one whose sets agree best on readmissions per group is kept. The split uses the outcome and the groups, never a model. Readmission rate per group (%):
+
+| Group | Train | Validation | Test |
+|---|---|---|---|
+| Caucasian | 11.5 | 11.5 | 11.6 |
+| African-American | 11.5 | 11.6 | 11.3 |
+| Hispanic | 10.5 | 9.7 | 11.0 |
+| Asian | 10.9 | 9.7 | 8.9 |
+| Other | 9.8 | 10.1 | 9.5 |
+| Under 30 | 11.2 | 11.4 | 11.2 |
+| 30–59 | 10.3 | 10.4 | 10.3 |
+| 60 and over | 12.0 | 11.9 | 12.0 |
+
+**`src/common.py` is not changed and still uses the earlier race-stratified split.** Until it is updated, `load_data()` does not return notebook 02's split, `python -m src.common` checks against the earlier notebook 02 numbers, and the adversarial notebooks (05, 05b) and their committed results are on the earlier split. To rerun a method on the balanced split, copy `split_patients_balanced` from notebook 02 into `load_data`.
+
 ## Baseline results
 
-Test set: 19,545 encounters, 2,200 positives. Mean ± std over five seeds.
+Balanced split. Test set: 19,410 encounters, 2,222 positives. Mean ± std over five seeds.
 
 | Model | AUROC | TPR | EO gap, race (5 groups) | EO gap, age (3 groups) |
 |---|---|---|---|---|
-| Logistic regression | 0.664 | 0.393 | 0.122 ± 0.000 | 0.343 ± 0.000 |
-| Random forest | 0.676 | 0.403 | 0.214 ± 0.012 | 0.397 ± 0.016 |
-| XGBoost | 0.676 | 0.401 | 0.175 ± 0.014 | 0.376 ± 0.027 |
-| MLP (2 × 64) | 0.674 | 0.411 | 0.175 ± 0.072 | 0.345 ± 0.011 |
+| Logistic regression | 0.656 | 0.373 | 0.185 ± 0.000 | 0.123 ± 0.000 |
+| Random forest | 0.669 | 0.382 | 0.393 ± 0.011 | 0.270 ± 0.012 |
+| XGBoost | 0.668 | 0.380 | 0.298 ± 0.043 | 0.284 ± 0.011 |
+| MLP | 0.667 | 0.379 | 0.339 ± 0.029 | 0.247 ± 0.056 |
 
-- **Age:** every model catches 69–77 % of the readmissions of patients under 30 but only 35–42 % of those aged 30 and over. The gap is far above chance (permutation p < 0.001).
-- **Race:** the gap is driven by the Hispanic, Asian and Other groups (35, 16 and 23 test positives) and is not distinguishable from chance (p = 0.43–0.82). Caucasian and African-American patients have nearly the same TPR (0.40 vs 0.37–0.42).
+- **Age:** the models catch 49–64 % of the readmissions of patients under 30 but 35–43 % of those aged 30 and over. For random forest, XGBoost and the MLP the gap is above chance in every seed (permutation p ≤ 0.03); for logistic regression it is not (p = 0.16).
+- **Race:** the gap is driven by the Hispanic and Other groups (45 and 27 test positives) and is not clearly above chance (2 of 20 runs reach p < 0.05). Caucasian and African-American patients have nearly the same TPR (0.38 vs 0.36–0.40).
+
+Earlier split, for reference (what `src/common.py` and notebooks 05 / 05b use): EO gap 0.122 / 0.214 / 0.175 / 0.175 for race and 0.343 / 0.397 / 0.376 / 0.345 for age (logistic regression / random forest / XGBoost / MLP).
 
 ## Progress
 
