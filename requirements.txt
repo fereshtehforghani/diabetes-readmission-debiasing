@@ -13,3 +13,4 @@ ipykernel
 nbformat
 nbconvert
 ucimlrepo
+imbalanced-learn>=0.14
