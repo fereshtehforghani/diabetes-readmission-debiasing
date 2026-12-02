@@ -14,6 +14,15 @@ Project/
 │   ├── 02_baselines_eo_gap_race_and_age.ipynb   preprocessing, split, four baselines, EO gap across race and age
 │   ├── 05_adversarial_debiasing.ipynb            adversarial debiasing against the MLP: λ sweep, selection, test, ten-split robustness
 │   └── 05b_adversarial_logreg_xgboost.ipynb      the same method on logistic regression and XGBoost, and a four-model summary
+├── notebooks_final/          the final baselines: real training data, max-F1 threshold
+│   ├── 01_setup_and_data_audit.ipynb
+│   ├── 02_baselines_max_f1_threshold.ipynb              the four baselines with the max-F1 threshold
+│   ├── 03_eo_postprocessing_max_f1_baselines.ipynb      equalized-odds post-processing; its setup cell starts every method notebook
+│   ├── 04_eo_postprocessing_max_f1_two_thresholds.ipynb
+│   └── 07_adversarial_max_f1_baselines.ipynb            adversarial debiasing on these baselines
+├── notebooks_final_SMOTE/    the same four baselines with SMOTE run on all partitions
+│   ├── 02_baselines_smote_max_f1_threshold.ipynb
+│   └── 03_eo_postprocessing_smote_max_f1_baselines.ipynb
 ├── plans/probe/              scripts used to check the baseline while planning the method notebooks (logistic regression only)
 ├── report/baseline_report.tex   one-page report on the baselines and the bias analysis
 ├── report/adversarial_charts.py makes figures/slides/ from notebook 02's gap table, results/adversarial/ and results/adversarial_logreg_xgboost/
@@ -21,6 +30,8 @@ Project/
 ├── figures/                  PNG figures written by the notebooks (not tracked)
 │   └── slides/               slide charts for the baseline and adversarial results (tracked)
 ├── src/common.py             shared preprocessing, baselines and evaluation for the method notebooks
+├── src/eo_postprocessing.py  data, split, baselines and metrics of the final notebooks (imported as eo)
+├── src/adversarial_final.py  the adversarial training of the notebooks 07
 └── requirements.txt
 ```
 
@@ -29,6 +40,8 @@ Project/
 `05_adversarial_debiasing.ipynb` uses `src/common.py` and writes to `results/adversarial/` and `figures/adversarial_*.png`. It takes about 25 minutes on CPU (two PyTorch threads), most of it the λ sweep and the ten-split robustness check. Its test sections run only when `RUN_TEST = True` is set in the setup cell. Numbers differ slightly between CPUs, so a rerun on another machine can freeze a different configuration. The committed outputs come from a cloud workstation. On another machine the stage-C check at the end of section 4 can stop the notebook by design; section 1 explains what to change. The comparison notebook should use the result files of the committed run rather than a rerun.
 
 `05b_adversarial_logreg_xgboost.ipynb` uses `src/common.py`, writes to `results/adversarial_logreg_xgboost/` and `figures/adversarial_logreg_xgboost_*.png`, and reads notebook 05's `results/adversarial/` for the four-model summary in section 10. Run notebook 05 first. The full run takes about 2 h 25 min on a cloud workstation with 8 vCPUs (two PyTorch threads, four XGBoost threads); the sections up to the freeze take about 2 h 15 min, most of it the XGBoost sweep. As in notebook 05, the test sections run only when `RUN_TEST = True`. Numbers differ slightly between CPUs, and the stage-C check in section 4 stops the notebook if the control rule picks a different setting. To check the code path quickly, set `NB05B_SMOKE=1`. This runs a reduced grid, uses validation in place of test, and writes to `..._smoke` paths. Its numbers are not results.
+
+`notebooks_final/07_adversarial_max_f1_baselines.ipynb` runs adversarial debiasing on the final baselines. Its first cell is the setup cell of notebook 03 in that folder, so the data, split and baselines come from `src/eo_postprocessing.py`; the adversarial training comes from `src/adversarial_final.py`. It writes to `results/adversarial_max_f1/` and `figures/adversarial_max_f1_*.png`. The test sections run only with `RUN_TEST = True`. Run the notebook first with `RUN_TEST = False`: it freezes the choices in `frozen.json` and keeps a copy of it and of `val_grid.csv`. Then set `RUN_TEST = True` and run it again; it stops before reading the test set unless both files are byte-identical to the freeze run. On a cloud workstation with 8 vCPUs (two PyTorch threads) one run takes about 20 minutes, most of it the 80 MLP trainings. Numbers differ slightly between CPUs, and so does logistic regression, because `eo.fit_logreg` stops before it converges (section 0 of the notebook). `NB07_SMOKE=1` runs one seed and two values of λ, uses validation in place of test and writes to `..._smoke` paths in about 3 minutes. Its numbers are not results.
 
 ## Setup
 
@@ -140,4 +153,5 @@ Earlier split, for reference (what notebook 05b's committed results use): EO gap
 - [x] Preprocessing, patient-level split, four baselines and bias analysis (`notebooks/02_baselines_eo_gap_race_and_age.ipynb`)
 - [x] One-page baseline report (`report/baseline_report.tex`)
 - [x] Adversarial debiasing (`notebooks/05_adversarial_debiasing.ipynb`; logistic regression and XGBoost in `notebooks/05b_adversarial_logreg_xgboost.ipynb`)
+- [x] Adversarial debiasing on the final baselines, MLP (`notebooks_final/07_adversarial_max_f1_baselines.ipynb`)
 - [ ] Debiasing methods: reweighting, Just Train Twice, equalized-odds post-processing
