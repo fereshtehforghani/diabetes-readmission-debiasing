@@ -44,7 +44,7 @@ Project/
 
 `notebooks_final/07_adversarial_max_f1_baselines.ipynb` and `notebooks_final_SMOTE/07_adversarial_smote_max_f1_baselines.ipynb` run adversarial debiasing on the final baselines, with the same code apart from the setup cell. That cell is the setup cell of notebook 03 in each folder, so the data, split and baselines come from `src/eo_postprocessing.py`; the adversarial training comes from `src/adversarial_final.py`. The notebooks write to `results/adversarial_max_f1/` and `results/adversarial_smote_all_partitions_max_f1/`, and to `figures/` with the same names as prefixes. `METHOD_MODELS` in the setup cell lists the models with an adversarial version.
 * **Freeze, then test.** The test sections run only with `RUN_TEST = True`. Run a notebook first with `RUN_TEST = False`: it freezes the choices in `frozen.json` and keeps a copy of it and of `val_grid.csv`. Then set `RUN_TEST = True` and run it again; it stops before reading the test set unless both files are byte-identical to the freeze run.
-* **Run time** on a cloud workstation with 8 vCPUs (two PyTorch threads): about 25 minutes per run in `notebooks_final` with the MLP and logistic regression, and about 1 hour in the SMOTE folder with the MLP alone (120,340 training rows).
+* **Run time** on a cloud workstation with 8 vCPUs (two PyTorch threads, four XGBoost threads), with all three models: about 55 minutes per run in `notebooks_final`, and about 2 h 15 min in the SMOTE folder (120,340 training rows).
 * **Machines.** Numbers differ slightly between CPUs, and so does logistic regression, because `eo.fit_logreg` stops before it converges (section 0 of the notebooks).
 * **Smoke mode.** `NB07_SMOKE=1` runs one seed and two values of λ, uses validation in place of test and writes to `..._smoke` paths in a few minutes. Its numbers are not results.
 
@@ -158,5 +158,5 @@ Earlier split, for reference (what notebook 05b's committed results use): EO gap
 - [x] Preprocessing, patient-level split, four baselines and bias analysis (`notebooks/02_baselines_eo_gap_race_and_age.ipynb`)
 - [x] One-page baseline report (`report/baseline_report.tex`)
 - [x] Adversarial debiasing (`notebooks/05_adversarial_debiasing.ipynb`; logistic regression and XGBoost in `notebooks/05b_adversarial_logreg_xgboost.ipynb`)
-- [x] Adversarial debiasing on the final baselines: MLP and logistic regression (`notebooks_final/07_adversarial_max_f1_baselines.ipynb`), MLP on the SMOTE baselines (`notebooks_final_SMOTE/07_adversarial_smote_max_f1_baselines.ipynb`)
+- [x] Adversarial debiasing on the final baselines, for the MLP, logistic regression, and XGBoost (`notebooks_final/07_adversarial_max_f1_baselines.ipynb` and `notebooks_final_SMOTE/07_adversarial_smote_max_f1_baselines.ipynb`)
 - [ ] Debiasing methods: reweighting, Just Train Twice, equalized-odds post-processing
