@@ -84,39 +84,3 @@ Notebook 07 runs in two steps. With `RUN_TEST = False` it chooses its settings o
 | Decision threshold | the one that maximizes F1 on the validation set |
 | Fairness metrics | equalized-odds gap: largest difference in FNR or FPR between two groups · equal-opportunity gap: largest difference in TPR |
 | Limits on every method | balanced accuracy at most 0.02 below the baseline, no group's recall more than 0.05 below it (validation) |
-
-**SMOTE is applied to all rows before the split**, following papers that report F1 above 0.9 on this dataset. The test set therefore contains synthetic rows (15,022 of 34,432) built mostly from training patients, and its scores are inflated. Every notebook also reports its results on the 19,410 real test rows.
-
-## Results
-
-Baselines without SMOTE, test set (mean over five seeds). Always predicting "not readmitted" would give 0.89 accuracy:
-
-| Model | Accuracy | F1 | Precision | Recall | AUROC |
-|---|---|---|---|---|---|
-| Logistic regression | 0.752 | 0.270 | 0.203 | 0.401 | 0.656 |
-| Random forest | 0.725 | 0.285 | 0.203 | 0.478 | 0.669 |
-| XGBoost | 0.722 | 0.281 | 0.201 | 0.475 | 0.668 |
-| MLP | 0.728 | 0.279 | 0.201 | 0.460 | 0.667 |
-
-Baselines with SMOTE, test set (mean over five seeds); every result below uses these:
-
-| Model | Accuracy | F1 | Precision | Recall | AUROC | F1 on real test rows |
-|---|---|---|---|---|---|---|
-| Logistic regression | 0.594 | 0.689 | 0.559 | 0.899 | 0.677 | 0.231 |
-| Random forest | 0.925 | 0.921 | 0.972 | 0.875 | 0.962 | 0.193 |
-| XGBoost | 0.935 | 0.931 | 0.995 | 0.874 | 0.957 | 0.071 |
-| MLP | 0.842 | 0.841 | 0.852 | 0.829 | 0.920 | 0.282 |
-
-Only logistic regression has a large gap (race 0.15, age 0.28); the other models start at 0.07 or less. Equalized-odds gap of logistic regression on the test set, baseline → debiased:
-
-| Method | Race gap | Age gap |
-|---|---|---|
-| Reweighting | 0.15 → 0.14 | 0.28 → 0.04 |
-| Just Train Twice | 0.15 → 0.09 | 0.28 → 0.12 |
-| Adversarial debiasing | 0.13 → 0.08 | 0.28 → 0.06 |
-| Equalized-odds post-processing (one threshold) | 0.15 → 0.11 | 0.28 → 0.07 |
-
-- **Age:** every method shrinks the gap. The gap is in false positives, and several methods close it by raising the false alarms of younger patients to the level of the oldest group.
-- **Race:** no method closes the gap; the best result is 0.08. Post-processing fails on the small race groups, whose thresholds are fitted on few validation patients.
-- **Tree models:** Just Train Twice and post-processing reach small gaps on random forest and XGBoost partly by flagging almost no real patients.
-- **Cost:** accuracy changes by at most 0.02. The cost is in who gets flagged.
