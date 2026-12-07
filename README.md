@@ -37,7 +37,7 @@ Dataset: <https://archive.ics.uci.edu/dataset/296/diabetes+130-us+hospitals+for+
 
 The notebooks are committed with their outputs, so the results can be read without running anything. When run, they write their tables to `results/` and their figures to `figures/`; neither is tracked.
 
-The notebooks compare their results with a version of the same pipeline without SMOTE, which they call `notebooks_final`. Of that version only the baseline notebook, `02_baselines_max_f1_threshold.ipynb`, is in this repository; for the methods, the numbers needed for the comparison are quoted in the notebooks.
+`02_baselines_max_f1_threshold.ipynb` is the same pipeline without SMOTE. The other notebooks quote its numbers where they compare with it.
 
 ## Setup
 
