@@ -1,4 +1,4 @@
-"""Shared code for the equalized-odds post-processing notebooks (03b-03f).
+"""Shared code of the notebooks: data, split, baselines, metrics and equalized-odds post-processing.
 
 Contents
   1. data: cohort, features, patient-level split, encoding

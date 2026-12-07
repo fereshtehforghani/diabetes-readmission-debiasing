@@ -1,7 +1,7 @@
-"""Adversarial debiasing on the max-F1 baselines: the training code of notebook 07 in notebooks_final and notebooks_final_SMOTE.
+"""Adversarial debiasing on the max-F1 baselines: the training code of notebook 07.
 
-The two notebooks take the data, split, baselines and metrics from `eo_postprocessing` (imported as `eo`) and the
-adversarial training from this module, so that both run the same code:
+The notebook takes the data, split, baselines and metrics from `eo_postprocessing` (imported as `eo`) and the
+adversarial training from this module:
 
   fit_mlp_adversarial   `eo.fit_mlp`'s training loop with an adversary (Zhang, Lemoine and Mitchell 2018) added.
                         With lam = 0 the adversary never reaches the predictor, and the scores equal eo.fit_mlp's.
