@@ -21,6 +21,7 @@ Dataset: <https://archive.ics.uci.edu/dataset/296/diabetes+130-us+hospitals+for+
 ├── data/raw/                 diabetic_data.csv and IDS_mapping.csv (UCI)
 ├── notebooks_final_SMOTE/
 │   ├── 01_setup_and_data_audit.ipynb                          data audit by race, age and sex
+│   ├── 02_baselines_max_f1_threshold.ipynb                    the four baselines without SMOTE (the first baseline table of the presentation)
 │   ├── 02_baselines_smote_max_f1_threshold.ipynb              preprocessing, split, SMOTE, four baselines, bias analysis
 │   ├── 03_eo_postprocessing_smote_max_f1_baselines.ipynb      equalized-odds post-processing, one threshold per group
 │   ├── 04_eo_postprocessing_smote_max_f1_two_thresholds.ipynb the same with up to two thresholds per group
@@ -36,7 +37,7 @@ Dataset: <https://archive.ics.uci.edu/dataset/296/diabetes+130-us+hospitals+for+
 
 The notebooks are committed with their outputs, so the results can be read without running anything. When run, they write their tables to `results/` and their figures to `figures/`; neither is tracked.
 
-The notebooks compare their results with a version of the same baselines trained without SMOTE, which they call `notebooks_final`. That version is not part of this repository; the numbers needed for the comparison are quoted in the notebooks.
+The notebooks compare their results with a version of the same pipeline without SMOTE, which they call `notebooks_final`. Of that version only the baseline notebook, `02_baselines_max_f1_threshold.ipynb`, is in this repository; for the methods, the numbers needed for the comparison are quoted in the notebooks.
 
 ## Setup
 
@@ -88,7 +89,16 @@ Notebook 07 runs in two steps. With `RUN_TEST = False` it chooses its settings o
 
 ## Results
 
-Baselines, test set (mean over five seeds):
+Baselines without SMOTE, test set (mean over five seeds). Always predicting "not readmitted" would give 0.89 accuracy:
+
+| Model | Accuracy | F1 | Precision | Recall | AUROC |
+|---|---|---|---|---|---|
+| Logistic regression | 0.752 | 0.270 | 0.203 | 0.401 | 0.656 |
+| Random forest | 0.725 | 0.285 | 0.203 | 0.478 | 0.669 |
+| XGBoost | 0.722 | 0.281 | 0.201 | 0.475 | 0.668 |
+| MLP | 0.728 | 0.279 | 0.201 | 0.460 | 0.667 |
+
+Baselines with SMOTE, test set (mean over five seeds); every result below uses these:
 
 | Model | Accuracy | F1 | Precision | Recall | AUROC | F1 on real test rows |
 |---|---|---|---|---|---|---|
