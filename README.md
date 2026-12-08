@@ -67,7 +67,7 @@ jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.kernel
 
 Every notebook is self-contained: it reads `data/raw/`, rebuilds the split and the baselines, and does not need the output of another notebook.
 
-Notebook 07 runs in two steps. With `RUN_TEST = False` it chooses its settings on the validation set and freezes them in `frozen.json`; with `RUN_TEST = True` it reads the test set, and stops if the frozen files have changed. A run takes about 2 h 15 min on 8 CPU cores. `NB07_SMOKE=1` runs a small version in a few minutes to check the code; its numbers are not results.
+Notebook 07 runs in two steps. With `RUN_TEST = False` it chooses its settings on the validation set and freezes them in `frozen.json`; with `RUN_TEST = True` it reads the test set, and stops if the frozen files have changed. A run takes about 35 minutes on an 18-core machine. `NB07_SMOKE=1` runs a small version in a few minutes to check the code; its numbers are not results.
 
 ## Experimental setup
 
